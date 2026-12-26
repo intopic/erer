@@ -51,6 +51,9 @@ const TRIES: usize = 500;
 const MOST_CRASHES: usize = 10;
 /// A client that needs longer for one fixture is stopped.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// Most time for one fault on one set. It only stops faults that make the
+/// client very slow.
+const MOST_TIME: Duration = Duration::from_secs(240);
 
 pub struct Setup {
     pub library: String,
@@ -232,9 +235,8 @@ fn read_log(log: &str, normal: Option<&Outcomes>) -> Result<(Option<Truth>, Outc
 }
 
 /// Runs one fault over every fixture of a set. A crash loses only the fixture
-/// it is in, but after `MOST_CRASHES` of them the remaining ones are not run,
-/// because each start of the client takes seconds. They then count as fixtures
-/// without state.
+/// it is in, but after `MOST_CRASHES` of them or `MOST_TIME` the remaining ones
+/// are not run. They then count as fixtures without state.
 fn execute(setup: &Setup, number: u32, kind: Kind, out: &Path) -> Result<(), Failure> {
     let _ = std::fs::remove_dir_all(out);
     std::fs::create_dir_all(out)?;
@@ -260,7 +262,7 @@ fn execute(setup: &Setup, number: u32, kind: Kind, out: &Path) -> Result<(), Fai
             let now = progress();
             if now != last {
                 (last, since) = (now, Instant::now());
-            } else if since.elapsed() > PATIENCE {
+            } else if since.elapsed() > PATIENCE || start.elapsed() > MOST_TIME {
                 client.kill()?;
                 client.wait()?;
                 break false;
@@ -270,7 +272,7 @@ fn execute(setup: &Setup, number: u32, kind: Kind, out: &Path) -> Result<(), Fai
             return Err(format!("fault {number}: the client does not start").into());
         }
         crashes += usize::from(!finished);
-        if finished || crashes == MOST_CRASHES {
+        if finished || crashes == MOST_CRASHES || start.elapsed() > MOST_TIME {
             let seconds = start.elapsed().as_secs();
             eprintln!("fault {number}, {kind}: {crashes} crashes, {seconds} s");
             return Ok(());
