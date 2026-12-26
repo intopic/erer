@@ -19,3 +19,9 @@ checkout() {
   fi
   [[ "$(git -C "$dir" rev-parse HEAD)" == "$commit" ]]
 }
+
+# Firedancer reserves 22 GB of address space per worker and uses little of it.
+# Linux refuses that by default. The setting lasts until the next restart.
+allow_large_reservations() {
+  [[ "$(cat /proc/sys/vm/overcommit_memory)" == 1 ]] || sudo sysctl -q vm.overcommit_memory=1
+}

@@ -15,6 +15,7 @@ case $client in
       xargs -0 -n 32 -P "$JOBS" "$OUT/agave/test_exec_$set" > "$log" 2>&1 || true
     passed=$(grep -c '^OK: ' "$log" || true) ;;
   firedancer)
+    allow_large_reservations
     if FD_LOG_PATH="" "$OUT/firedancer/test_sol_compat" --tile-cpus "f,0-$((JOBS - 1))" "$fixtures" > "$log" 2>&1; then
       passed=$(sed -n 's/.*Processed \([0-9]*\) files$/\1/p' "$log" | tail -n 1)
     else
