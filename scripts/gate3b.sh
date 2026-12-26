@@ -8,6 +8,7 @@ min_slots=150 # the gate asks for 100
 step() { echo "== $* (after $SECONDS s)"; }
 [[ -f "$OUT/chain-agave/agave-ledger-tool" ]] || scripts/build-chain.sh agave
 [[ -f "$OUT/chain-firedancer/firedancer-dev" ]] || scripts/build-chain.sh firedancer
+[[ -f "$OUT/stock-firedancer/firedancer-dev" ]] || scripts/build-stock-firedancer.sh
 [[ -x "$OUT/solcap-tools" ]] || scripts/build-solcap-tools.sh
 ag="$OUT/chain-agave" fd="$OUT/chain-firedancer"
 cargo build -q --release --locked
@@ -69,7 +70,7 @@ timeout 300 "$fd/blockstore2shredcap" --rocksdb "$ledger/rocksdb" --out "$dir/sh
 # replay <name> [VARIABLE=value]...: Firedancer replays the chain from genesis.
 # Its log says where hashes differ, so it is shown only if the replay never began.
 replay() {
-  local name=$1 run="$dir/firedancer-$1" ok=0
+  local name=$1 run="$dir/firedancer-$1" ok=0 binary="$fd/firedancer-dev"
   shift
   mkdir -m 700 "$run"
   cat > "$run/config.toml" <<TOML
@@ -114,17 +115,25 @@ telemetry = false
         end_slot = $last
     [development.backtest]
         root_distance = 2
+TOML
+  if [[ $name == stock ]]; then
+    binary="$OUT/stock-firedancer/firedancer-dev"
+  else
+    cat >> "$run/config.toml" <<TOML
 [capture]
     capture_start_slot = 1
     solcap_capture = "$dir/$name.solcap"
 TOML
-  sudo env FD_BACKTEST_SHARED_HOST=1 "$@" timeout 300 "$fd/firedancer-dev" backtest \
+  fi
+  sudo env FD_BACKTEST_SHARED_HOST=1 "$@" timeout 300 "$binary" backtest \
     --config "$run/config.toml" --no-watch > "$run/stderr" 2>&1 || ok=$?
   sudo chown -R "$(id -u):$(id -g)" "$dir"
   if ((ok)); then
     echo "Firedancer stopped with exit code $ok."
     if grep -q "replaying from slot" "$run/log"; then
       echo "The replay had begun. Details are only in the local log files."
+      # These come from the input files, not from executing a block.
+      grep -h "^ERR" "$run/log" | grep -E "No bank hash available|no slots to replay|from backtest source" || true
     else
       grep -hv "^INFO" "$run/log" "$run/stderr" | tail -n 40
     fi
@@ -137,9 +146,16 @@ check() {
   "$tool" clean "$dir" "$dir/$1.solcap" "$statesyn" "$OUT/solcap-tools" "$dir/$1-details.json" ||
     { echo "Stopped. Details are only in local files in the work directory."; exit 1; }
 }
+# The unpatched client compares every bank hash with Agave's and stops at the
+# first one that differs.
+step "The chain without a fault, Firedancer without any patch"
+stock=PASS
+replay stock || stock=FAIL
+echo $stock
 step "The chain without a fault"
 replay clean
 check clean
+[[ $stock == PASS ]]
 step "The same, with the settings of the faulted runs and no fault"
 replay none STATESYN_FAULT=none
 check none
