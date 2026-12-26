@@ -261,3 +261,28 @@ pub fn capture(writes: &str, slots: &str, out: &str, base: &str) -> Result<(), F
     fs::write(base, solcap::write(&genesis)?)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slot_ends_at_the_second_clock_or_at_the_block_hashes() {
+        let clock = "SysvarC1ock11111111111111111111111111111111";
+        let slot_hashes = "SysvarS1otHashes111111111111111111111111111";
+        let block_hashes = "SysvarRecentB1ockHashes11111111111111111111";
+        let write = |address: &str| Recorded {
+            signature: None,
+            key: sysvar(address),
+            state: None,
+        };
+        let end = |list: &[&str]| slot_end(&list.iter().map(|a| write(a)).collect::<Vec<_>>());
+        assert_eq!(end(&[slot_hashes, clock, clock, block_hashes]), 2);
+        assert_eq!(end(&[slot_hashes, clock, block_hashes]), 2);
+        assert_eq!(end(&[slot_hashes, clock]), 2);
+        let mut with_transaction: Vec<Recorded> =
+            [slot_hashes, clock, slot_hashes, clock].map(write).into();
+        with_transaction[2].signature = Some("x".into());
+        assert_eq!(slot_end(&with_transaction), 3);
+    }
+}

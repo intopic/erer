@@ -2,7 +2,7 @@ name: ci
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'tests/**', 'fuzz/**', 'harness/**', Cargo.toml, Cargo.lock, scripts/gate1.sh, .github/workflows/ci.yml]
+    paths: ['src/**', 'tests/**', 'fuzz/**', 'harness/**', 'chain/**', Cargo.toml, Cargo.lock, scripts/gate1.sh, .github/workflows/ci.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,6 +28,17 @@ jobs:
           cd harness
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+  chain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          cd chain
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --locked
   fuzz:
     runs-on: ubuntu-24.04

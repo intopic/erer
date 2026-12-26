@@ -34,7 +34,7 @@ while read -r feature _; do
 done < chain/deactivated-features.txt
 "$ag/solana-test-validator" --ledger "$ledger" --reset --log --bind-address 127.0.0.1 \
   --rpc-port $port --faucet-port 19900 --mint "$("$tool" address mint)" \
-  --slots-per-epoch 64 "${off[@]}" > "$logs/validator.log" 2>&1 &
+  --limit-blockstore-size 1000000000 --slots-per-epoch 64 "${off[@]}" > "$logs/validator.log" 2>&1 &
 validator=$!
 trap 'kill $validator 2>/dev/null || true' EXIT
 last=$("$tool" drive $port $min_slots) || {
@@ -99,6 +99,7 @@ telemetry = false
     fixed_fec_sets = false
     [development.genesis]
         validate_genesis_hash = false
+        max_file_size_mib = 64
     [development.accdb]
         partition_size_gib = 1
     [development.ledger_input]

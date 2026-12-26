@@ -467,3 +467,32 @@ fn advance(
     });
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Building panics if a transaction has a signer too many or too few.
+    #[test]
+    fn every_transaction_has_the_right_signers() {
+        let nowhere = Rpc::new("1").unwrap();
+        let blockhash = solana_hash::Hash::default().to_string();
+        for mut actor in actors(Pubkey::new_unique()) {
+            while actor.next < actor.steps.len() {
+                match actor.build(&nowhere, &blockhash) {
+                    Ok((_, transaction)) => assert!(transaction.len() < 1644, "{}", actor.name),
+                    // Only this one asks the validator for a balance.
+                    Err(_) => assert_eq!((actor.name.as_str(), actor.next), ("stake", 5)),
+                }
+                actor.next += 1;
+            }
+        }
+    }
+
+    #[test]
+    fn labels_give_different_accounts() {
+        let labels = ["mint", "minter", "holder-a", "holder-b", "voter", "voter-2"];
+        let addresses: std::collections::HashSet<_> = labels.iter().map(|l| address(l)).collect();
+        assert_eq!(addresses.len(), labels.len());
+    }
+}
