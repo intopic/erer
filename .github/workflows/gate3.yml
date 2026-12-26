@@ -1,5 +1,13 @@
 name: gate3
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'patches/firedancer-faults.patch'
+      - 'harness/**'
+      - 'src/**'
+      - scripts/gate3.sh
+      - .github/workflows/gate3.yml
   workflow_dispatch:
     inputs:
       what:
@@ -48,5 +56,5 @@ jobs:
           fail-on-cache-miss: true
       - run: sudo prlimit --pid $$ --memlock=-1:-1 && scripts/gate3.sh "$WHAT" "$PART"
         env:
-          WHAT: ${{ inputs.what }}
+          WHAT: ${{ inputs.what || 'all' }}
           PART: ${{ matrix.part }}

@@ -616,6 +616,8 @@ struct Verdict {
     account: bool,
     /// No other account than the ones the fault wrote.
     only_these: bool,
+    /// The right transaction is in the answer, maybe with others.
+    named: bool,
 }
 
 impl Verdict {
@@ -705,7 +707,7 @@ pub fn measure(
         Ok(row)
     })?;
     print(set, &list, &rows);
-    Ok(true)
+    Ok(passed(&rows))
 }
 
 /// One case in one slot, with the state before it known, and then without.
@@ -735,6 +737,7 @@ fn judge_case(case: &Case, built: &Built, row: &mut Row) -> Result<(), Failure> 
             transaction: hit.certainty == Certainty::Exact && hit.stages == [right],
             account,
             only_these,
+            named: hit.stages.contains(&right),
         }
     });
     row.located += usize::from(verdict.located());
@@ -963,25 +966,24 @@ fn ask_statesyn(
     };
     // Without exact transactions only the final differences are known.
     let exact = hit["certainty"] == "exact";
-    let named = if exact {
+    let accounts = if exact {
         names(&hit["accounts"], None)
     } else {
         names(&found["accounts"], Some("pubkey"))
     };
-    let (account, only_these) = judge_accounts(truth, &named);
+    let (account, only_these) = judge_accounts(truth, &accounts);
     let slot = found["slot"] == files.slot;
     let lists = |field: &str| hit[field].as_array().is_some_and(|l| l.contains(&right));
-    let note = format!(
-        "marked {}, right transaction named: {}",
-        hit["certainty"],
-        lists("stages") || lists("earlier_unchecked")
-    );
+    let named = lists("stages") || lists("earlier_unchecked");
+    let certainty = &hit["certainty"];
+    let note = format!("marked {certainty}, right transaction named: {named}");
     Ok((
         Verdict {
             slot,
             transaction: slot && exact && hit["stages"] == serde_json::json!([right]),
             account: slot && account,
             only_these: slot && only_these,
+            named: slot && named,
         },
         time,
         note,
@@ -1037,6 +1039,19 @@ fn ask_solcap_tools(
             )
         });
     Ok((verdicts, time, note))
+}
+
+/// GATE 3: at least 95% located, in the sequences and in the single slots. No
+/// false alarm, and no wrong transaction called exact.
+fn passed(rows: &[Row]) -> bool {
+    let sequences: Vec<&Sequence> = rows.iter().filter_map(|r| r.sequence.as_ref()).collect();
+    let located = sequences.iter().filter(|s| s.statesyn.located()).count();
+    let sum = |get: fn(&Row) -> usize| rows.iter().map(get).sum::<usize>();
+    let enough = |part: usize, all: usize| all > 0 && part * 100 >= all * 95;
+    enough(located, sequences.len())
+        && enough(sum(|r| r.located), sum(|r| r.changed))
+        && sum(|r| r.false_alarms) == 0
+        && sum(|r| r.wrongly_exact_without_base) == 0
 }
 
 fn print(set: &str, list: &[Fault], rows: &[Row]) {
@@ -1134,6 +1149,10 @@ fn summary(set: &str, rows: &[&Row]) {
     println!(
         "bank hash only\t{}\t0\t0\t0\t-",
         count(|s| s.bank_hash_slot)
+    );
+    println!(
+        "with Agave JSON, right transaction among the ones statesyn names: {}",
+        count(|s| s.native.named)
     );
     println!("every fixture in a slot of its own:");
     println!(

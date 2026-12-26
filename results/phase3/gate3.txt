@@ -1,0 +1,92 @@
+# GATE 3: gate3.sh all, Actions run 52002624662, commit 3e45990, 2026-12-26
+# src/ unchanged since dcf6d1e, before the faults were frozen in 2f401f7. First and only run of the held-out faults.
+control: no fault selected, 569 fixtures of set block, all as expected, no difference reported
+control: no fault selected, 5564 fixtures of set txn, all as expected, no difference reported
+20 sequences of 30 slots without a fault, set block: difference reported by statesyn in 0, by solcap-tools in 20
+20 sequences of 30 slots without a fault, set txn: difference reported by statesyn in 0, by solcap-tools in 0
+
+fault	set	fixtures	state changed in	located	only the faulty accounts	sequence: slot	transaction	account	ms	name
+2	holdout	txn	556	556	556	yes	yes	yes	1	commit: fee payer gets one lamport too many
+3	open	txn	5	5	5	yes	yes	yes	1	commit: last byte of the vote account's owner flipped
+6	open	txn	556	556	556	yes	yes	yes	1	commit: write of the fee payer missing
+7	open	txn	4	4	4	yes	yes	yes	1	commit: write of the vote account missing
+10	open	txn	81	81	81	yes	yes	yes	1	commit: write of another account missing
+11	open	txn	556	556	556	yes	yes	yes	1	commit: fee payer gets one byte of data
+13	holdout	txn	73	73	73	yes	yes	yes	1	commit: last data byte of another account flipped
+14	holdout	block	387	387	387	yes	yes	yes	23	rollback: fee of a failed transaction not charged
+15	open	block	387	387	387	yes	yes	yes	22	rollback: fee of a failed transaction charged twice
+16	holdout	block	387	387	387	yes	yes	yes	23	rollback: owner of the fee payer changed after a failed transaction
+17	open	block	2	2	2	yes	yes	yes	22	rollback: writes of a failed transaction kept
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+18	open	block	3	3	3	yes	yes	yes	24	rollback: nonce not advanced after a failed transaction
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+19	holdout	block	387	387	387	yes	yes	yes	21	rollback: fee of a failed transaction one lamport too low
+20	open	block	5	5	5	yes	yes	yes	24	fee: signatures checked by precompiles not charged
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+21	holdout	block	387	387	387	yes	yes	yes	22	fee: one signature too many charged
+22	open	txn	30	30	30	yes	yes	yes	1	fee: priority fee rounded down
+23	open	txn	35	35	35	yes	yes	yes	1	fee: priority fee not charged
+24	holdout	block	300	300	300	yes	yes	yes	22	fee payout: leader gets one lamport too few
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+26	holdout	block	301	301	301	yes	yes	yes	21	fee payout: nothing burned
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+27	open	block	87	87	87	yes	NO	NO	24	fee payout: reward paid to an invalid collector
+	sequence, statesyn: marked "candidates", right transaction named: true
+28	open	block	300	300	300	yes	yes	yes	22	fee payout: valid collector rejected
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+31	open	block	24	24	24	yes	yes	yes	24	slot end: incinerator not emptied
+34	open	block	26	26	26	yes	yes	yes	23	sysvar: clock epoch taken from the parent slot
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+35	open	block	569	569	569	yes	yes	yes	23	sysvar: clock time one second too low
+37	open	block	569	569	569	yes	yes	yes	21	sysvar: slot hashes not updated
+43	open	block	569	569	569	yes	yes	yes	23	sysvar: recent blockhashes data 40 bytes shorter
+44	open	block	569	569	569	yes	yes	yes	22	sysvar: slot history next slot not advanced
+47	open	block	2	2	2	yes	yes	yes	21	rent: sysvar balance lowered to the rent minimum
+48	open	block	2	2	2	yes	yes	yes	27	rent: top-up of a sysvar one lamport too low
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+49	holdout	block	569	569	569	yes	yes	yes	27	sysvar: recent blockhashes owned by the system program
+51	open	block	26	26	26	yes	yes	yes	23	rent: top-up of stake history one lamport too low
+52	open	block	5	5	0	yes	yes	yes	23	feature gate: activation slot one too high
+53	open	block	3	3	0	yes	yes	yes	24	feature gate: some pending features not activated
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+55	holdout	block	5	5	0	yes	yes	yes	26	feature gate: new rent price one too high
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+56	open	block	5	5	0	yes	yes	yes	30	feature gate: new rent price ignored
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+58	open	block	13	13	10	yes	yes	yes	24	epoch: stake history activating and deactivating swapped
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+59	open	block	26	26	26	yes	yes	yes	23	epoch: stake history effective stake one too high
+60	open	block	24	24	24	yes	yes	yes	25	epoch: validator admission fee not taken
+61	holdout	block	2	2	2	yes	yes	yes	26	rewards: vote reward one lamport too low
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+62	open	block	2	2	2	yes	yes	yes	25	rewards: vote reward missing
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+63	holdout	block	2	2	2	yes	yes	yes	23	rewards: stake reward one lamport too high
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+64	open	block	2	2	2	yes	yes	yes	23	rewards: credits observed not advanced
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+67	open	block	2	2	0	yes	yes	yes	28	rounding: odd lamport of the commission split goes to the staker
+69	open	block	3	3	3	yes	yes	yes	23	rewards: reward period stays active
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+70	holdout	block	26	26	26	yes	yes	yes	23	rewards: parent blockhash of the reward period is zero
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+71	open	block	26	26	26	yes	yes	yes	22	rewards: reward distribution starts one block late
+	sequence, solcap-tools: names an earlier slot, accounts listed on one side only, bank hash equal
+72	holdout	txn	1	1	1	yes	yes	yes	1	vote program: commission stored as percent, not basis points
+73	open	txn	2	2	2	yes	yes	yes	1	vote program: new withdrawer ignored
+74	holdout	txn	1	1	1	yes	yes	yes	1	vote program: new voter starts one epoch late
+78	open	txn	37	37	37	yes	yes	yes	1	nonce: stored fee one lamport too high
+
+set open: 35 faults, 35 change the state
+one sequence of 30 slots per fault:
+tool	detected in the right slot	account	transaction	all three	median ms
+statesyn	35	34	34	34	23
+statesyn, Agave JSON	35	33	0	0	-
+solcap-tools	22	22	0	0	282
+solcap-tools, bank hash read first	35	34	0	0	-
+bank hash only	35	0	0	0	-
+every fixture in a slot of its own:
+  state changed: 4557 slots with 17147 transactions, located 4557 (4539 name only the faulty accounts)
+  without --base: right transaction named in 4557, wrongly called exact in 0
+  state not changed: 59746 slots, 0 false alarms
+  fixture rejected or client stopped: 567

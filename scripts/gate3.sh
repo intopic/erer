@@ -40,4 +40,9 @@ if [[ ! -x "$OUT/solcap-tools" ]]; then
   cargo build -q --release --locked --manifest-path "$WORK/solcap-tools/Cargo.toml" --target-dir "$WORK/solcap-tools/target"
   cp "$WORK/solcap-tools/target/release/solcap-tools" "$OUT/solcap-tools"
 fi
-"$harness" measure "${common[@]}" "$what" "$statesyn" "$OUT/solcap-tools"
+if "$harness" measure "${common[@]}" "$what" "$statesyn" "$OUT/solcap-tools"; then
+  echo "GATE 3 passed on fault set $what"
+else
+  echo "GATE 3 did not pass on fault set $what"
+  exit 1
+fi
