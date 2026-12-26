@@ -706,3 +706,60 @@ fn print(set: &str, list: &[Fault], rows: &[Row]) {
         sum(|r| r.no_state)
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const A: &str = "0101010101010101010101010101010101010101010101010101010101010101";
+    const B: &str = "0202020202020202020202020202020202020202020202020202020202020202";
+
+    fn truth(log: &str, normal: &[(u64, i64)]) -> Option<(u64, Vec<u8>, bool)> {
+        let normal: Outcomes = normal.iter().copied().collect();
+        let truth = read_log(log, Some(&normal)).unwrap().0?;
+        let first_bytes = truth.accounts.iter().map(|k| k[0]).collect();
+        Some((truth.stage, first_bytes, truth.outcome))
+    }
+
+    #[test]
+    fn the_first_effective_hit_is_the_truth() {
+        let log = format!("txn 1 0\nhit 2 {A}\nhit 2 {B}\ntxn 2 0\nhit 18446744073709551615 {A}\n");
+        assert_eq!(truth(&log, &[(1, 0), (2, 0)]), Some((2, vec![1, 2], false)));
+        assert_eq!(truth("txn 1 0\n", &[(1, 0)]), None);
+    }
+
+    #[test]
+    fn hits_before_a_rollback_do_not_count_and_later_ones_do() {
+        let log = format!("hit 1 {A}\ntxn 1 -8\nkey 1 {A}\n");
+        assert_eq!(truth(&log, &[(1, -8)]), None);
+        let log = format!("hit 1 {A}\ntxn 1 -8\nhit 1 {B}\n");
+        assert_eq!(truth(&log, &[(1, -8)]), Some((1, vec![2], false)));
+    }
+
+    #[test]
+    fn a_wrong_outcome_counts_unless_a_hit_came_earlier() {
+        let log = format!("txn 1 -8\nkey 1 {B}\nhit 2 {A}\ntxn 2 0\n");
+        assert_eq!(truth(&log, &[(1, 0), (2, 0)]), Some((1, vec![2], true)));
+        let log = format!("hit 0 {A}\ntxn 1 -8\nkey 1 {B}\n");
+        assert_eq!(truth(&log, &[(1, 0)]), Some((0, vec![1], false)));
+    }
+
+    #[test]
+    fn accounts_are_judged_against_the_truth() {
+        let key = |n| address(&[n; 32]);
+        let truth = |outcome| Truth {
+            stage: 1,
+            accounts: [[1; 32], [2; 32]].into(),
+            outcome,
+        };
+        let judge = |outcome, named: &[u8]| {
+            judge_accounts(&truth(outcome), &named.iter().map(|n| key(*n)).collect())
+        };
+        assert_eq!(judge(false, &[1, 2]), (true, true));
+        assert_eq!(judge(false, &[1, 2, 3]), (true, false));
+        assert_eq!(judge(false, &[1]), (false, false));
+        assert_eq!(judge(true, &[1]), (true, true));
+        assert_eq!(judge(true, &[1, 3]), (false, false));
+        assert_eq!(judge(true, &[]), (false, false));
+    }
+}
