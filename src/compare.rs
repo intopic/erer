@@ -14,8 +14,11 @@ use {
 /// How a capture numbers transactions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TxnIndexing {
-    /// Firedancer's replay: transaction i has index i. Slot-start writes also
-    /// have index 0, and slot-end writes have the index after the last one.
+    /// Firedancer's replay: a counter that goes up by one for each transaction
+    /// sent to an execution tile, and that no new slot resets. statesyn counts
+    /// from the smallest index in the slot. Slot-start writes share the index
+    /// of the first transaction, slot-end writes have the one after the last.
+    /// The order of sending can differ from the order in the block.
     #[default]
     Native,
     /// statesyn's patched harnesses: 0 is slot start, i+1 is transaction i,
@@ -67,17 +70,18 @@ pub fn compare(a: &Capture, b: &Capture, options: &Options) -> Result<Report, Er
         return Err(Error::new("the captures have no slots in common"));
     };
 
+    let ordered = |slot| in_order(slot, options.txn_indexing);
     let mut start = Known::default();
     if let Some(base) = options.base {
         start.complete = true;
-        for write in base.slots.values().flat_map(in_order) {
+        for write in base.slots.values().flat_map(ordered) {
             start.states.insert(write.key, write.state.clone());
         }
     }
     let mut known = [start.clone(), start];
     // Earlier slots of one side still tell what that side's state is.
     for (side, capture) in known.iter_mut().zip([a, b]) {
-        for write in capture.slots.range(..first).flat_map(|(_, s)| in_order(s)) {
+        for write in capture.slots.range(..first).flat_map(|(_, s)| ordered(s)) {
             side.states.insert(write.key, write.state.clone());
         }
     }
@@ -97,7 +101,7 @@ pub fn compare(a: &Capture, b: &Capture, options: &Options) -> Result<Report, Er
             }
             _ => {
                 for (side, slot) in known.iter_mut().zip(sides) {
-                    for write in slot.into_iter().flat_map(in_order) {
+                    for write in slot.into_iter().flat_map(ordered) {
                         side.states.insert(write.key, write.state.clone());
                     }
                 }
@@ -115,11 +119,32 @@ pub fn compare(a: &Capture, b: &Capture, options: &Options) -> Result<Report, Er
     Ok(report)
 }
 
+/// A write with its index inside its slot.
+struct Placed<'a> {
+    index: Option<u64>,
+    key: Key,
+    state: &'a State,
+}
+
 /// A slot's writes in execution order. The sort is stable, so writes with the
 /// same index, or with none, keep their recording order.
-fn in_order(slot: &Slot) -> Vec<&Write> {
-    let mut writes: Vec<&Write> = slot.writes.iter().collect();
-    writes.sort_by_key(|w| w.txn_index);
+fn in_order(slot: &Slot, indexing: TxnIndexing) -> Vec<Placed<'_>> {
+    let first = match indexing {
+        TxnIndexing::Native => slot.writes.iter().filter_map(|w| w.txn_index).min(),
+        TxnIndexing::Shifted => None,
+    };
+    let first = first.unwrap_or(0);
+    let place = |w: &'_ Write| w.txn_index.map(|i| i - first);
+    let mut writes: Vec<Placed> = slot
+        .writes
+        .iter()
+        .map(|w| Placed {
+            index: place(w),
+            key: w.key,
+            state: &w.state,
+        })
+        .collect();
+    writes.sort_by_key(|w| w.index);
     writes
 }
 
@@ -130,7 +155,7 @@ fn compare_slot(
     options: &Options,
     warnings: &mut Vec<String>,
 ) -> Option<Divergence> {
-    let writes = slots.map(in_order);
+    let writes = slots.map(|s| in_order(s, options.txn_indexing));
     let hashes = hash_diffs(&slots[0].bank, &slots[1].bank);
     let checksums = slots.map(|s| s.bank.accounts_lt_hash_checksum);
     let same_accounts_hash = match checksums {
@@ -141,7 +166,7 @@ fn compare_slot(
     let mut transaction = first_transaction(known, &writes, options);
 
     // Per account, the last write on each side.
-    let mut touched: BTreeMap<Key, [Option<&Write>; 2]> = BTreeMap::new();
+    let mut touched: BTreeMap<Key, [Option<&Placed>; 2]> = BTreeMap::new();
     for (side, writes) in writes.iter().enumerate() {
         for write in writes {
             known[side].states.insert(write.key, write.state.clone());
@@ -153,7 +178,7 @@ fn compare_slot(
     let last = last_index(&writes);
     for (key, wrote) in &touched {
         let last_write = wrote.map(|write| {
-            let index = write?.txn_index?;
+            let index = write?.index?;
             Some(Stage::new(index, last, options.txn_indexing))
         });
         match [known[0].get(key), known[1].get(key)] {
@@ -249,30 +274,32 @@ fn compare_slot(
     })
 }
 
-fn last_index(writes: &[Vec<&Write>; 2]) -> u64 {
-    let last = writes.iter().filter_map(|w| w.last()?.txn_index);
+fn last_index(writes: &[Vec<Placed>; 2]) -> u64 {
+    let last = writes.iter().filter_map(|w| w.last()?.index);
     last.max().unwrap_or(0)
 }
 
 /// The first index after which an account differs. Needs indices on both sides.
 fn first_transaction(
     known: &[Known; 2],
-    writes: &[Vec<&Write>; 2],
+    writes: &[Vec<Placed>; 2],
     options: &Options,
 ) -> Option<TransactionHit> {
-    let indexed = |w: &&&Write| w.txn_index.is_some();
-    if !writes.iter().all(|side| side.iter().all(|w| indexed(&w))) {
+    if !writes
+        .iter()
+        .all(|side| side.iter().all(|w| w.index.is_some()))
+    {
         return None;
     }
     let mut now: [HashMap<Key, State>; 2] = Default::default();
     let mut rest = [writes[0].as_slice(), writes[1].as_slice()];
     let mut unchecked = BTreeSet::new();
     loop {
-        let index = rest.iter().filter_map(|r| r.first()?.txn_index).min()?;
+        let index = rest.iter().filter_map(|r| r.first()?.index).min()?;
         let mut touched = BTreeSet::new();
         for side in 0..2 {
             while let Some((write, tail)) = rest[side].split_first() {
-                if write.txn_index != Some(index) {
+                if write.index != Some(index) {
                     break;
                 }
                 now[side].insert(write.key, write.state.clone());
@@ -315,14 +342,14 @@ fn first_transaction(
 /// Every stage that wrote one of these accounts.
 fn candidates(
     accounts: BTreeSet<String>,
-    writes: &[Vec<&Write>; 2],
+    writes: &[Vec<Placed>; 2],
     options: &Options,
 ) -> Option<TransactionHit> {
     let indices: BTreeSet<u64> = writes
         .iter()
         .flatten()
         .filter(|w| accounts.contains(&address(&w.key)))
-        .filter_map(|w| w.txn_index)
+        .filter_map(|w| w.index)
         .collect();
     if indices.is_empty() {
         return None;

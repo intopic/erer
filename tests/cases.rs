@@ -278,7 +278,12 @@ fn last_write_of_a_transaction_wins() {
 fn transaction_stages() {
     let start = [write(0, X, some(1, b"")), write(0, Y, some(1, b""))];
     let side = |x: u64, index: u64| {
-        let writes = [write(index, X, some(x, b"")), write(9, Y, some(5, b""))];
+        // Every slot starts with writes of its own.
+        let writes = [
+            write(0, [3; 32], some(7, b"")),
+            write(index, X, some(x, b"")),
+            write(9, Y, some(5, b"")),
+        ];
         capture(&[(5, &start), (6, &writes)])
     };
     let at = |index: u64, txn_indexing| {
@@ -304,6 +309,34 @@ fn transaction_stages() {
     assert_eq!(at(0, Shifted), Stage::SlotStart);
     assert_eq!(at(4, Shifted), Stage::Transaction { index: 3 });
     assert_eq!(at(u64::MAX, Shifted), Stage::SlotEnd);
+}
+
+/// Firedancer's replay never resets its transaction counter, and another run
+/// may have started it in another slot.
+#[test]
+fn native_indices_count_from_the_start_of_each_slot() {
+    let side = |x: u64, before: u64| {
+        let start = [
+            write(before, X, some(1, b"")),
+            write(before, Y, some(1, b"")),
+        ];
+        let at = before + 3;
+        let writes = [
+            write(at, Y, some(2, b"")),
+            write(at + 2, X, some(x, b"")),
+            write(at + 5, Y, some(5, b"")),
+        ];
+        capture(&[(5, &start), (6, &writes)])
+    };
+    assert!(!run(&side(2, 0), &side(2, 30)).different);
+    let stages = |a, b| {
+        let hit = run(&a, &b).divergences.remove(0).transaction.unwrap();
+        assert_eq!(hit.certainty, Certainty::Exact);
+        hit.stages
+    };
+    let third = [Stage::Transaction { index: 2 }];
+    assert_eq!(stages(side(2, 30), side(3, 30)), third);
+    assert_eq!(stages(side(2, 0), side(3, 30)), third);
 }
 
 #[test]

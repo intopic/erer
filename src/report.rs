@@ -91,7 +91,7 @@ pub enum Stage {
         index: u64,
     },
     SlotEnd,
-    /// Native indexing gives slot-start writes the index of transaction 0.
+    /// Native indexing gives slot-start writes the index of the first transaction.
     SlotStartOrFirstTransaction,
     /// Native indexing gives slot-end writes the next free index.
     TransactionOrSlotEnd {

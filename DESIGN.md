@@ -47,9 +47,14 @@ listed in `earlier_unchecked`. If only one side has indices, statesyn lists ever
 wrote a differing account, marked "candidates". A write that is missing on the
 side with indices is then not in the list.
 
-Firedancer's replay gives index 0 both to slot-start writes and to the first
-transaction. The patched harnesses use 0 for slot start, i+1 for transaction i
-and 2^64-1 for the end of the slot. `--txn-index native|shifted` selects which.
+Firedancer's replay numbers transactions with a counter that goes up each time
+one is sent to an execution tile. No new slot resets it, so statesyn counts from
+the smallest index in the slot. Slot-start writes share the index of the first
+transaction. The order of sending can differ from the order in the block, so
+with stock captures the index is not always the place in the block. The patches
+in `patches/` use 0 for slot start, i+1 for the transaction at place i of the
+block and 2^64-1 for the end of the slot. `--txn-index native|shifted` selects
+which.
 
 ## Output
 
