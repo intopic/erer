@@ -43,7 +43,8 @@ last=$("$tool" drive $port $min_slots) || {
   tail -n 5 "$logs/validator.log"
   exit 1
 }
-kill -INT $validator
+# Not INT: bash makes background programs ignore it.
+kill $validator
 wait $validator || true
 trap - EXIT
 
