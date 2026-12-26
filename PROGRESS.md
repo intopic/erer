@@ -29,7 +29,8 @@
   one each client computed.
 
 - GATE 3, MEASURED in Actions (`results/phase3/gate3.txt`): 50 planted faults,
-  15 of them held out until this run.
+  15 of them held out until this run. A rerun from a clean checkout gave the
+  same result for every fault (`gate3-rerun.txt`).
   - In a sequence of 30 slots without `--base`: right slot 50 of 50; slot,
     transaction and all accounts right 49 of 50 (98%), held-out faults 15 of 15.
   - Each changed fixture in a slot of its own, with the state before it: 7,941
@@ -45,7 +46,8 @@
     hashes agree. If the bank hashes are read first, the slot is right in 50
     and the accounts in 48.
   - With Agave's own JSON on one side: slot 50, accounts 47, exact transaction
-    0, because that format has no transaction indices.
+    0, because that format has no transaction indices. The right transaction is
+    among the candidates in 48. How many candidates it lists was not measured.
   - Time to diagnosis, median: 23 ms, solcap-tools 283 ms.
 
 ## What GATE 3 does and does not show
