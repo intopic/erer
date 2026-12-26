@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GATE 3 in one command: gate3.sh <reach | open | holdout | all>
+# GATE 3 in one command: gate3.sh <reach [part/parts] | open | holdout | all>
 # Runs a copy of Firedancer with planted faults over the public blocks.
 #   reach    counts the blocks each fault changes, without running statesyn
 #   others   measures statesyn, solcap-tools and the bank hash alone on that
@@ -24,7 +24,7 @@ rm -rf "$agave"
   > "$WORK/logs/run-agave-block.log" 2>&1 || { echo "agave stopped early. Details are only in the local log file."; exit 1; }
 common=("$OUT/firedancer-faults/lib.so" harness/faults.tsv "$blocks" "$agave" "$WORK/faults")
 if [[ $what == reach ]]; then
-  "$harness" reach "${common[@]}"
+  "$harness" reach "${common[@]}" "${2:-0/1}"
   exit
 fi
 cargo build -q --release --locked

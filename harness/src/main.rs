@@ -17,6 +17,7 @@ Usage:
   statesyn-harness run <agave|firedancer> <library.so> <set> <fixtures> <out> [<shard>/<shards>]
   statesyn-harness check <set> <fixtures> <agave out> <firedancer out> <details file>
   statesyn-harness reach <library.so with faults> <fault list> <block fixtures> <agave out> <work>
+                         <part>/<parts>
   statesyn-harness measure <library.so with faults> <fault list> <block fixtures> <agave out> <work>
                            <open|holdout|all> <statesyn> <solcap-tools>
 
@@ -67,8 +68,8 @@ fn main() -> ExitCode {
             run::run(client, library, set, fixtures, out, shard).map(|()| true)
         }
         ["check", set, fixtures, a, b, details] => check::check(set, fixtures, a, b, details),
-        ["reach", library, list, fixtures, agave, work] => {
-            faults::reach(&setup(library, list, fixtures, agave, work))
+        ["reach", library, list, fixtures, agave, work, part] => {
+            faults::reach(&setup(library, list, fixtures, agave, work), part)
         }
         [
             "measure",

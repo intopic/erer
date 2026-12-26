@@ -36,6 +36,7 @@ const SEQUENCE: usize = 30;
 /// The first wrong slot is one of the first this many.
 const FIRST_WRONG: usize = 25;
 const FIRST_SLOT: u64 = 1000;
+const MOST_CRASHES: usize = 20;
 
 pub struct Setup {
     pub library: String,
@@ -151,12 +152,15 @@ fn read_log(log: &str, normal: Option<&Outcomes>) -> Result<(Option<Truth>, Outc
     Ok((truth, outcomes))
 }
 
-/// Runs one fault over every block. A crash loses only the block it is in.
+/// Runs one fault over every block. A crash loses only the block it is in, but
+/// after `MOST_CRASHES` of them the remaining blocks are not run, because each
+/// start of the client takes seconds. They then count as blocks without state.
 fn execute(setup: &Setup, number: u32, out: &Path) -> Result<(), Failure> {
     let _ = std::fs::remove_dir_all(out);
     std::fs::create_dir_all(out)?;
     let log = std::fs::File::create(out.join("client.log"))?;
-    for _ in 0..1000 {
+    let start = Instant::now();
+    for crashes in 0..=MOST_CRASHES {
         let status = Command::new(std::env::current_exe()?)
             .args(["run", "firedancer", &setup.library, "block"])
             .args([&setup.fixtures])
@@ -166,14 +170,16 @@ fn execute(setup: &Setup, number: u32, out: &Path) -> Result<(), Failure> {
             .stdout(log.try_clone()?)
             .stderr(log.try_clone()?)
             .status()?;
-        if status.success() {
+        if status.success() || crashes == MOST_CRASHES {
+            let seconds = start.elapsed().as_secs();
+            eprintln!("fault {number}: {crashes} crashes, {seconds} s");
             return Ok(());
         }
         if !out.join("progress-0").exists() {
             return Err(format!("fault {number}: the client does not start").into());
         }
     }
-    Err(format!("fault {number}: too many crashes").into())
+    unreachable!("the last round returns")
 }
 
 fn blocks(
@@ -269,10 +275,15 @@ fn load(setup: &Setup, out: &Path, block: &Block) -> Result<Sides, Failure> {
 }
 
 /// How many blocks each fault reaches. Does not run statesyn on any fault.
-pub fn reach(setup: &Setup) -> Result<bool, Failure> {
+/// `part` is `k/n`: every n-th fault, from the k-th on.
+pub fn reach(setup: &Setup, part: &str) -> Result<bool, Failure> {
+    let (part, parts) = part.split_once('/').ok_or("the part must look like 0/4")?;
+    let (part, parts): (usize, usize) = (part.parse()?, parts.parse()?);
+    let list = faults(&setup.list)?;
+    let list: Vec<Fault> = list.into_iter().skip(part).step_by(parts).collect();
     let normal = control(setup)?;
     println!("fault\tblocks reached\tstate changed\tchanged, not in log\tno state\tname");
-    let rows = for_each(&faults(&setup.list)?, |fault| {
+    let rows = for_each(&list, |fault| {
         let out = setup.work.join(format!("fault-{}", fault.number));
         execute(setup, fault.number, &out)?;
         let (blocks, _) = blocks(setup, &out, Some(&normal))?;
