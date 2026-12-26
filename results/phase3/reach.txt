@@ -1,0 +1,83 @@
+# gate3.sh reach, Actions run 52000284720 (6 parallel jobs), commit f903b5f, 2026-12-26
+# statesyn was not run on any fault. Fault 47 makes the client hang, so most blocks were not run.
+control: no fault selected, 5564 fixtures of set txn, all as expected, no difference reported
+control: no fault selected, 569 fixtures of set block, all as expected, no difference reported
+fault	blocks: logged	state changed	changed, not logged	no state	transactions: logged	state changed	changed, not logged	no state	name
+1	0	0	0	0	5	5	0	0	commit: vote account gets one lamport too many
+2	0	0	0	0	556	556	0	0	commit: fee payer gets one lamport too many
+3	0	0	0	0	5	5	0	0	commit: last byte of the vote account's owner flipped
+4	0	0	0	0	5	5	0	0	commit: vote account's executable flag flipped
+5	0	0	0	0	5	5	0	0	commit: vote account data one byte shorter
+6	0	0	0	0	556	556	0	0	commit: write of the fee payer missing
+7	0	0	0	0	4	4	0	0	commit: write of the vote account missing
+8	0	0	0	0	49	49	0	0	commit: changed data written back unchanged
+9	0	0	0	0	86	86	0	0	commit: other account gets one lamport too many
+10	0	0	0	0	81	81	0	0	commit: write of another account missing
+11	0	0	0	0	556	556	0	0	commit: fee payer gets one byte of data
+12	0	0	0	0	3	3	0	0	commit: closed account keeps one lamport
+13	0	0	0	0	73	73	0	0	commit: last data byte of another account flipped
+14	387	387	0	0	0	0	0	0	rollback: fee of a failed transaction not charged
+15	387	387	0	0	0	0	0	0	rollback: fee of a failed transaction charged twice
+16	387	387	0	0	0	0	0	0	rollback: owner of the fee payer changed after a failed transaction
+17	2	2	0	0	0	0	0	0	rollback: writes of a failed transaction kept
+18	3	3	0	0	0	0	0	0	rollback: nonce not advanced after a failed transaction
+19	387	387	0	0	0	0	0	0	rollback: fee of a failed transaction one lamport too low
+20	5	5	0	0	2113	2113	0	0	fee: signatures checked by precompiles not charged
+21	387	387	0	0	5564	5564	0	0	fee: one signature too many charged
+22	0	0	0	0	30	30	0	0	fee: priority fee rounded down
+23	0	0	0	0	35	35	0	0	fee: priority fee not charged
+24	300	300	0	0	0	0	0	0	fee payout: leader gets one lamport too few
+25	0	0	0	0	0	0	0	0	fee payout: half of the priority fee burned
+26	301	301	0	0	0	0	0	0	fee payout: nothing burned
+27	87	87	0	0	0	0	0	0	fee payout: reward paid to an invalid collector
+28	300	300	0	0	0	0	0	0	fee payout: valid collector rejected
+29	0	0	0	0	0	0	0	0	feature gate: custom fee collector ignored
+30	0	0	0	0	0	0	0	0	rounding: commission on fees rounded up
+31	24	24	0	0	0	0	0	0	slot end: incinerator not emptied
+32	569	569	0	0	0	0	0	0	sysvar: clock leader schedule epoch one too high
+33	476	476	0	0	0	0	0	0	sysvar: clock epoch start time updated every slot
+34	26	26	0	0	0	0	0	0	sysvar: clock epoch taken from the parent slot
+35	569	569	0	0	0	0	0	0	sysvar: clock time one second too low
+36	569	569	0	0	0	0	0	0	sysvar: newest slot hash has a wrong byte
+37	569	569	0	0	0	0	0	0	sysvar: slot hashes not updated
+38	550	550	0	0	0	0	0	0	sysvar: slot hashes count one too low
+39	569	569	0	0	0	0	0	0	sysvar: last restart slot is the current slot
+40	569	569	0	0	0	0	0	0	sysvar: recent blockhashes fee is zero
+41	569	569	0	0	0	0	0	0	sysvar: oldest recent blockhash missing
+42	569	569	0	0	0	0	0	0	sysvar: recent blockhashes not updated
+43	569	569	0	0	0	0	0	0	sysvar: recent blockhashes data 40 bytes shorter
+44	569	569	0	0	0	0	0	0	sysvar: slot history next slot not advanced
+45	0	0	0	0	0	0	0	0	sysvar: skipped slots marked as present in slot history
+46	569	569	0	0	0	0	0	0	sysvar: slot history not updated
+47	2	2	0	567	0	0	0	0	rent: sysvar balance lowered to the rent minimum
+48	2	2	0	0	0	0	0	0	rent: top-up of a sysvar one lamport too low
+49	569	569	0	0	0	0	0	0	sysvar: recent blockhashes owned by the system program
+50	569	569	0	0	0	0	0	0	sysvar: clock marked as executable
+51	26	26	0	0	0	0	0	0	rent: top-up of stake history one lamport too low
+52	5	5	0	0	0	0	0	0	feature gate: activation slot one too high
+53	3	3	0	0	0	0	0	0	feature gate: some pending features not activated
+54	0	0	0	0	0	0	0	0	feature gate: new builtin account not created
+55	5	5	0	0	0	0	0	0	feature gate: new rent price one too high
+56	5	5	0	0	0	0	0	0	feature gate: new rent price ignored
+57	0	0	0	0	0	0	0	0	feature gate: rent burn percentage not updated
+58	13	13	0	0	0	0	0	0	epoch: stake history activating and deactivating swapped
+59	26	26	0	0	0	0	0	0	epoch: stake history effective stake one too high
+60	24	24	0	0	0	0	0	0	epoch: validator admission fee not taken
+61	2	2	0	0	0	0	0	0	rewards: vote reward one lamport too low
+62	2	2	0	0	0	0	0	0	rewards: vote reward missing
+63	2	2	0	0	0	0	0	0	rewards: stake reward one lamport too high
+64	2	2	0	0	0	0	0	0	rewards: credits observed not advanced
+65	0	0	0	0	0	0	0	0	rewards: delegated stake not increased
+66	2	2	0	0	0	0	0	0	rewards: some stake accounts skipped
+67	2	2	0	0	0	0	0	0	rounding: odd lamport of the commission split goes to the staker
+68	0	0	0	0	0	0	0	0	rewards: distributed rewards not counted
+69	3	3	0	0	0	0	0	0	rewards: reward period stays active
+70	26	26	0	0	0	0	0	0	rewards: parent blockhash of the reward period is zero
+71	26	26	0	0	0	0	0	0	rewards: reward distribution starts one block late
+72	0	0	0	0	1	1	0	0	vote program: commission stored as percent, not basis points
+73	0	0	0	0	3	2	0	0	vote program: new withdrawer ignored
+74	0	0	0	0	1	1	0	0	vote program: new voter starts one epoch late
+75	0	0	0	0	0	0	0	0	vote program: new validator identity ignored
+76	0	0	0	0	0	0	0	0	vote program: withdrawal one lamport too low
+77	0	0	0	0	0	0	0	0	vote program: new account has no block revenue commission
+78	0	0	0	0	37	37	0	0	nonce: stored fee one lamport too high

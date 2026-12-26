@@ -84,11 +84,13 @@ Written before statesyn was run on any fault.
   categories, and holds 15 of them out. Nobody picks a fault by hand.
 - The truth is what the faulted client logs about itself (account and stage),
   and whether the fixture's expected output changed. Neither uses statesyn.
-- MEASURED in the first count: no transaction in the 569 public blocks
-  succeeds, so 25 faults in execution change no block. Those are measured on
-  the 7,594 public transaction fixtures. Ten fixtures that write different
-  accounts are put together as one slot, the wrong one at a random place. The
-  clients ran each of these transactions on its own, not the slot as a whole.
+- MEASURED (`results/phase3/reach.txt`): 67 of the 78 faults change the state,
+  and every change is in the log. No transaction in the 569 public blocks
+  succeeds, so 19 of the 67 change no block, all of them in execution or fees.
+  Those are measured on the 5,564 public transaction fixtures that write
+  accounts. Ten fixtures that write different accounts are put together as one
+  slot, the wrong one at a random place. The clients ran each of these
+  transactions on its own, not the slot as a whole.
 - A fault counts as located only if statesyn names the right slot, calls the
   right transaction (or slot start or end) exact, and names every account that
   the fault wrote wrongly.
