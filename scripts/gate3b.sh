@@ -38,7 +38,7 @@ done < chain/deactivated-features.txt
   --limit-blockstore-size 1000000000 --slots-per-epoch 64 "${off[@]}" > "$logs/validator.log" 2>&1 &
 validator=$!
 trap 'kill $validator 2>/dev/null || true' EXIT
-last=$(timeout 600 "$tool" drive $port $min_slots) || {
+last=$(timeout 600 "$tool" drive $port $min_slots "$dir/blocks.json") || {
   grep -E "ERROR|panicked" "$logs/validator.log" | tail -n 20
   tail -n 5 "$logs/validator.log"
   exit 1
@@ -57,10 +57,10 @@ verify() { # <copy of the ledger> <arguments>
 echo "{\"libpath\": \"$ag/libstatesyn_geyser.so\"}" > "$dir/plugin.json"
 STATESYN_WRITES="$dir/writes" verify ledger-writes --geyser-plugin-config "$dir/plugin.json" &
 writes=$!
-verify ledger-slots --record-slots "$dir/slots.json" --record-slots-config accounts tx
+verify ledger-slots --record-slots "$dir/slots.json" --record-slots-config accounts
 wait $writes
-"$tool" describe "$dir/slots.json" $min_slots
-"$tool" capture "$dir/writes" "$dir/slots.json" "$dir/agave.solcap" "$dir/base.solcap"
+"$tool" describe "$dir/slots.json" "$dir/blocks.json" $min_slots
+"$tool" capture "$dir/writes" "$dir/slots.json" "$dir/blocks.json" "$dir/agave.solcap" "$dir/base.solcap"
 
 step "The blocks are converted for Firedancer"
 timeout 300 "$fd/blockstore2shredcap" --rocksdb "$ledger/rocksdb" --out "$dir/shreds.pcapng.zst" --zstd \

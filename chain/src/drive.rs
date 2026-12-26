@@ -5,7 +5,8 @@
 use {
     crate::{Failure, rpc::Rpc},
     base64::{Engine, prelude::BASE64_STANDARD},
-    serde_json::json,
+    serde::{Deserialize, Serialize},
+    serde_json::{Value, json},
     solana_instruction::Instruction,
     solana_keypair::Keypair,
     solana_pubkey::Pubkey,
@@ -25,7 +26,7 @@ use {
         instruction::create_associated_token_account,
     },
     spl_token_interface::instruction as token,
-    std::{cell::Cell, str::FromStr, thread::sleep, time::Duration},
+    std::{cell::Cell, collections::BTreeMap, fs, str::FromStr, thread::sleep, time::Duration},
 };
 
 const SOL: u64 = 1_000_000_000;
@@ -366,7 +367,7 @@ fn actors(validator_vote: Pubkey) -> Vec<Actor> {
     all
 }
 
-pub fn drive(port: &str, slots: &str) -> Result<(), Failure> {
+pub fn drive(port: &str, slots: &str, blocks: &str) -> Result<(), Failure> {
     let (rpc, slots) = (Rpc::new(port)?, slots.parse::<u64>()?);
     // The validator needs a moment to start.
     let mut tries = 0;
@@ -408,9 +409,73 @@ pub fn drive(port: &str, slots: &str) -> Result<(), Failure> {
         }
         sleep(Duration::from_millis(200));
     };
+    let list = (1..=last).filter_map(|slot| {
+        let block = block(&rpc, slot).transpose()?;
+        Some(block.map(|transactions| (slot, transactions)))
+    });
+    let list = list.collect::<Result<Blocks, Failure>>()?;
+    fs::write(blocks, serde_json::to_vec(&list)?)?;
     eprintln!("{sent} transactions succeeded, finalized up to slot {finalized}");
     println!("{last}");
     Ok(())
+}
+
+/// The transactions of each slot, in the order of the block.
+pub type Blocks = BTreeMap<u64, Vec<Transacted>>;
+
+#[derive(Deserialize, Serialize)]
+pub struct Transacted {
+    /// The first signature, which names the transaction.
+    pub signature: String,
+    pub signatures: u64,
+    pub failed: bool,
+    /// Program and type of each instruction.
+    pub instructions: Vec<String>,
+}
+
+/// The transactions of one finalized slot, or nothing if it has no block.
+fn block(rpc: &Rpc, slot: u64) -> Result<Option<Vec<Transacted>>, Failure> {
+    let options = json!({
+        "encoding": "jsonParsed", "maxSupportedTransactionVersion": 0, "rewards": false,
+        "commitment": "finalized",
+    });
+    let mut tries = 0;
+    let block = loop {
+        match rpc.call("getBlock", json!([slot, options])) {
+            Ok(block) if !block.is_null() => break block,
+            Err(e) if e.to_string().contains("-32007") => return Ok(None), // skipped
+            // The validator stores the results a moment later.
+            other if tries == 50 => return Err(format!("getBlock {slot}: {other:?}").into()),
+            _ => tries += 1,
+        }
+        sleep(Duration::from_millis(200));
+    };
+    let transactions = block["transactions"].as_array().ok_or("no transactions")?;
+    let read = |t: &Value| -> Option<Transacted> {
+        let (signatures, message) = (
+            &t["transaction"]["signatures"],
+            &t["transaction"]["message"],
+        );
+        let name = |i: &Value| {
+            let program = i["program"].as_str().or(i["programId"].as_str())?;
+            Some(format!(
+                "{program} {}",
+                i["parsed"]["type"].as_str().unwrap_or("?")
+            ))
+        };
+        Some(Transacted {
+            signature: signatures[0].as_str()?.into(),
+            signatures: signatures.as_array()?.len().try_into().ok()?,
+            failed: !t["meta"].as_object()?.get("err")?.is_null(),
+            instructions: message["instructions"]
+                .as_array()?
+                .iter()
+                .map(name)
+                .collect::<Option<_>>()?,
+        })
+    };
+    let list: Option<Vec<Transacted>> = transactions.iter().map(read).collect();
+    Ok(Some(list.ok_or("a transaction in an unknown form")?))
 }
 
 fn advance(

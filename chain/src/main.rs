@@ -11,9 +11,9 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 Usage:
   statesyn-chain address <label>
-  statesyn-chain drive <rpc port> <slots>
-  statesyn-chain describe <slots.json> <slots>
-  statesyn-chain capture <plugin output> <slots.json> <out.solcap> <base.solcap>
+  statesyn-chain drive <rpc port> <slots> <blocks.json>
+  statesyn-chain describe <slots.json> <blocks.json> <slots>
+  statesyn-chain capture <plugin output> <slots.json> <blocks.json> <out.solcap> <base.solcap>
   statesyn-chain clean <dir> <firedancer.solcap> <statesyn> <solcap-tools> <details file>
   statesyn-chain plan <dir>
   statesyn-chain measure <dir> <statesyn> <solcap-tools>
@@ -31,10 +31,10 @@ fn main() -> ExitCode {
             println!("{}", drive::address(label));
             Ok(true)
         }
-        ["drive", port, slots] => drive::drive(port, slots).map(|()| true),
-        ["describe", slots, at_least] => capture::describe(slots, at_least),
-        ["capture", writes, slots, out, base] => {
-            capture::capture(writes, slots, out, base).map(|()| true)
+        ["drive", port, slots, blocks] => drive::drive(port, slots, blocks).map(|()| true),
+        ["describe", slots, blocks, at_least] => capture::describe(slots, blocks, at_least),
+        ["capture", writes, slots, blocks, out, base] => {
+            capture::capture(writes, slots, blocks, out, base).map(|()| true)
         }
         ["clean", dir, firedancer, statesyn, solcap_tools, details] => {
             measure::clean(dir, firedancer, statesyn, solcap_tools, details)

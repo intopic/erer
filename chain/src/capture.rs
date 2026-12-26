@@ -3,9 +3,10 @@
 //! no part in this step.
 
 use {
-    crate::{Failure, drive::SLOTS_PER_EPOCH},
-    serde::Deserialize,
-    serde_json::Value,
+    crate::{
+        Failure,
+        drive::{Blocks, SLOTS_PER_EPOCH},
+    },
     statesyn::{
         bhd,
         lthash::LtHash,
@@ -21,26 +22,6 @@ use {
 const SLOT_START: u64 = 0;
 const SLOT_END: u64 = u64::MAX;
 
-#[derive(Deserialize)]
-struct SlotsFile {
-    bank_hash_details: Vec<SlotDetails>,
-}
-
-#[derive(Deserialize)]
-struct SlotDetails {
-    slot: u64,
-    #[serde(default)]
-    transactions: Vec<TransactionDetails>,
-}
-
-#[derive(Deserialize)]
-struct TransactionDetails {
-    signature: String,
-    index: u64,
-    instructions: Vec<Value>,
-    commit_details: Option<Value>,
-}
-
 fn sysvar(address: &str) -> Key {
     let mut key = [0; 32];
     bs58::decode(address)
@@ -49,19 +30,25 @@ fn sysvar(address: &str) -> Key {
     key
 }
 
-fn read_slots(path: &str) -> Result<(Capture, BTreeMap<u64, Vec<TransactionDetails>>), Failure> {
-    let bytes = fs::read(path)?;
-    let file: SlotsFile = serde_json::from_slice(&bytes)?;
-    let transactions = file.bank_hash_details.into_iter();
-    let transactions = transactions.map(|s| (s.slot, s.transactions)).collect();
-    Ok((bhd::parse(&bytes)?, transactions))
+/// Agave's bank hash details and the transactions of its blocks.
+fn read_slots(slots: &str, blocks: &str) -> Result<(Capture, Blocks), Failure> {
+    let chain = bhd::parse(&fs::read(slots)?)?;
+    let blocks: Blocks = serde_json::from_slice(&fs::read(blocks)?)?;
+    for (number, slot) in chain.slots.range(1..) {
+        let list = blocks.get(number);
+        let list = list.ok_or_else(|| format!("slot {number}: no list of transactions"))?;
+        if slot.bank.signature_count != Some(list.iter().map(|t| t.signatures).sum()) {
+            return Err(format!("slot {number}: the list of transactions is not complete").into());
+        }
+    }
+    Ok((chain, blocks))
 }
 
 /// Prints what the chain holds. True if at least `at_least` slots follow each
 /// other without a gap, each on the state of the one before it, and every
 /// transaction succeeded.
-pub fn describe(path: &str, at_least: &str) -> Result<bool, Failure> {
-    let (chain, transactions) = read_slots(path)?;
+pub fn describe(slots: &str, blocks: &str, at_least: &str) -> Result<bool, Failure> {
+    let (chain, blocks) = read_slots(slots, blocks)?;
     let (mut run, mut longest, mut previous) = (0usize, 0, None);
     for (number, slot) in &chain.slots {
         let follows = previous.is_some_and(|(before, hash)| {
@@ -72,17 +59,14 @@ pub fn describe(path: &str, at_least: &str) -> Result<bool, Failure> {
         previous = Some((*number, slot.bank.bank_hash));
     }
     let (mut failed, mut count, mut empty) = (0, 0, 0);
-    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
-    for list in transactions.values() {
+    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+    for list in blocks.values() {
         empty += usize::from(list.is_empty());
         for transaction in list {
             count += 1;
-            let status = transaction.commit_details.as_ref().map(|d| &d["status"]);
-            failed += usize::from(status.is_none_or(|s| s.get("Ok").is_none()));
+            failed += usize::from(transaction.failed);
             for instruction in &transaction.instructions {
-                let program = instruction["program"].as_str().unwrap_or("other");
-                let kind = instruction["parsed"]["type"].as_str().unwrap_or("?");
-                *kinds.entry(format!("{program} {kind}")).or_default() += 1;
+                *kinds.entry(instruction).or_default() += 1;
             }
         }
     }
@@ -157,9 +141,15 @@ fn slot_end(writes: &[Recorded]) -> usize {
     writes.iter().position(ends).unwrap_or(writes.len())
 }
 
-pub fn capture(writes: &str, slots: &str, out: &str, base: &str) -> Result<(), Failure> {
+pub fn capture(
+    writes: &str,
+    slots: &str,
+    blocks: &str,
+    out: &str,
+    base: &str,
+) -> Result<(), Failure> {
     let recorded = read_writes(writes)?;
-    let (chain, transactions) = read_slots(slots)?;
+    let (chain, blocks) = read_slots(slots, blocks)?;
     let mut capture = Capture::default();
     let mut known: HashMap<Key, State> = HashMap::new();
     let mut lt_hash = LtHash::default();
@@ -183,8 +173,8 @@ pub fn capture(writes: &str, slots: &str, out: &str, base: &str) -> Result<(), F
     for (&number, slot) in chain.slots.range(1..) {
         let in_slot = |what: &str| -> Failure { format!("slot {number}: {what}").into() };
         let recorded = recorded.get(&number).ok_or_else(|| in_slot("no writes"))?;
-        let list = &transactions[&number];
-        let index: HashMap<&str, u64> = list.iter().map(|t| (&*t.signature, t.index)).collect();
+        let signatures = blocks[&number].iter().map(|t| &*t.signature);
+        let index: HashMap<&str, u64> = signatures.zip(0..).collect();
         let is_transaction = |w: &Recorded| w.signature.is_some();
         let end = slot_end(recorded);
         // Where there are transactions, they must be between the two groups.
