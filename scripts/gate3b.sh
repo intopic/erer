@@ -72,7 +72,7 @@ timeout 300 "$fd/blockstore2shredcap" --rocksdb "$ledger/rocksdb" --out "$dir/sh
 replay() {
   local name=$1 run="$dir/firedancer-$1" ok=0
   shift
-  mkdir "$run"
+  mkdir -m 700 "$run"
   cat > "$run/config.toml" <<TOML
 name = "statesyn"
 user = "$(id -un)"
@@ -96,6 +96,9 @@ telemetry = false
     cache_size_gib = 4
 [runtime]
     max_live_slots = 32
+    bank_cache_cnt = 4
+    stake_delegation_cache_cnt = 100000
+    program_cache_size_mib = 512
 [tiles.gui]
     enabled = false
 [tiles.rpc]
