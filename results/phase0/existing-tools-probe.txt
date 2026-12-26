@@ -1,0 +1,14 @@
+# scripts/probe_existing_tools.py, solcap-tools 44dc8e2a (dev profile), synthetic captures, 60 slots x 40 accounts, fault in slot 1037
+case                   bank hash flagged slots  first slot  account field  bytes(json/solcap)  time
+identical              same      0              -           no      -      688948/519888  6.04s exit=0
+lamports               differs   23             1037        yes     yes    688948/519888  5.68s exit=0
+owner                  differs   23             1037        yes     yes    688948/519888  4.20s exit=0
+executable             differs   23             1037        yes     yes    688948/519888  3.22s exit=0
+data_same_len          differs   23             1037        yes     yes    688948/519888  3.89s exit=0
+data_len               differs   23             1037        yes     yes    688948/519892  4.33s exit=0
+missing_write          differs   23             1037        yes     yes    688948/519628  3.73s exit=0
+extra_write            differs   23             1037        yes     yes    688948/520148  3.58s exit=0
+all_writes_missing     differs   22             1038        no      no     688948/511408  4.53s exit=0
+slot_missing           differs   22             1038        no      no     688948/511224  4.60s exit=0
+benign_zero_lamports   same      1              1037        yes     -      688764/519888  5.73s exit=0
+benign_noop_rewrite    same      1              1037        yes     -      689163/519888  3.48s exit=0
