@@ -5,6 +5,7 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$ROOT"
 min_slots=150 # the gate asks for 100
+step() { echo "== $* (after $SECONDS s)"; }
 [[ -f "$OUT/chain-agave/agave-ledger-tool" ]] || scripts/build-chain.sh agave
 [[ -f "$OUT/chain-firedancer/firedancer-dev" ]] || scripts/build-chain.sh firedancer
 [[ -x "$OUT/solcap-tools" ]] || scripts/build-solcap-tools.sh
@@ -26,7 +27,7 @@ dir="$WORK/chain-$(date +%Y%m%d-%H%M%S)" logs="$WORK/logs"
 mkdir -p "$dir"
 ledger="$dir/ledger"
 
-echo "== Agave produces the chain"
+step "Agave produces the chain"
 port=18899
 off=()
 while read -r feature _; do
@@ -46,7 +47,7 @@ kill -INT $validator
 wait $validator || true
 trap - EXIT
 
-echo "== Agave replays it from genesis, up to slot $last"
+step "Agave replays it from genesis, up to slot $last"
 verify() { # <copy of the ledger> <arguments>
   cp -r "$ledger" "$dir/$1"
   "$ag/agave-ledger-tool" --ledger "$dir/$1" verify --no-snapshot --halt-at-slot "$last" \
@@ -131,23 +132,23 @@ check() {
   "$tool" clean "$dir" "$dir/$1.solcap" "$statesyn" "$OUT/solcap-tools" "$dir/$1-details.json" ||
     { echo "Stopped. Details are only in local files in the work directory."; exit 1; }
 }
-echo "== The chain without a fault"
+step "The chain without a fault"
 replay clean
 check clean
-echo "== The same, with the settings of the faulted runs and no fault"
+step "The same, with the settings of the faulted runs and no fault"
 replay none STATESYN_FAULT=none
 check none
 
-echo "== Planted faults"
+step "Planted faults"
 "$tool" plan "$dir"
 while IFS=$'\t' read -r fault key slot; do
   replay "$fault" STATESYN_FAULT="$fault" STATESYN_FAULT_KEY="$key" STATESYN_FAULT_SLOT="$slot" \
     STATESYN_FAULT_LOG="$dir/$fault.log" < /dev/null
 done < "$dir/plan.tsv"
-echo "== One example: the wrong token amount"
+step "One example: the wrong token amount"
 "$statesyn" first-divergence "$dir/agave.solcap" "$dir/token_amount.solcap" --strict \
   --base "$dir/base.solcap" --txn-index shifted || (($? == 1))
-echo "== All faults"
+step "All faults"
 if "$tool" measure "$dir" "$statesyn" "$OUT/solcap-tools"; then
   echo "GATE 3B passed"
 else
