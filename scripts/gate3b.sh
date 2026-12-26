@@ -144,6 +144,10 @@ while IFS=$'\t' read -r fault key slot; do
   replay "$fault" STATESYN_FAULT="$fault" STATESYN_FAULT_KEY="$key" STATESYN_FAULT_SLOT="$slot" \
     STATESYN_FAULT_LOG="$dir/$fault.log" < /dev/null
 done < "$dir/plan.tsv"
+echo "== One example: the wrong token amount"
+"$statesyn" first-divergence "$dir/agave.solcap" "$dir/token_amount.solcap" --strict \
+  --base "$dir/base.solcap" --txn-index shifted || (($? == 1))
+echo "== All faults"
 if "$tool" measure "$dir" "$statesyn" "$OUT/solcap-tools"; then
   echo "GATE 3B passed"
 else
