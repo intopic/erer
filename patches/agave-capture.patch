@@ -1,0 +1,133 @@
+diff --git a/conformance/src/block.rs b/conformance/src/block.rs
+index 2392999..d536237 100644
+--- a/conformance/src/block.rs
++++ b/conformance/src/block.rs
+@@ -228,6 +228,8 @@ pub fn execute_block_proto(context: &ProtoBlockContext) -> ProtoBlockEffects {
+     // The bank must be wrapped in `BankForks` so the program cache has a fork graph.
+     // Keep `bank_forks` alive for the duration of execution.
+     let (bank, bank_forks) = bank.wrap_with_bank_forks_for_tests();
++    let mut solcap = StatesynSolcap::create(current_slot);
++    solcap.iter_mut().for_each(|s| s.record(&bank, 0));
+ 
+     // Sequentially load+execute+commit each txn against the bank.  Bypasses
+     // the block-replay scheduler so cross-txn lock conflicts can't gate one
+@@ -235,7 +237,7 @@ pub fn execute_block_proto(context: &ProtoBlockContext) -> ProtoBlockEffects {
+     // Each batch contains one transaction; a future context format can group
+     // transactions to exercise intra-batch write-lock conflicts.
+     let mut has_err = false;
+-    for proto_txn in &context.txns {
++    for (txn_index, proto_txn) in (0u64..).zip(&context.txns) {
+         let Some(message) = proto_txn.message.as_ref() else {
+             has_err = true;
+             continue;
+@@ -276,6 +278,9 @@ pub fn execute_block_proto(context: &ProtoBlockContext) -> ProtoBlockEffects {
+                 has_err = true;
+             }
+         }
++        solcap
++            .iter_mut()
++            .for_each(|s| s.record(&bank, txn_index.wrapping_add(1)));
+     }
+ 
+     // Mirror register_recent_blockhash: queue the slot blockhash and refresh the RecentBlockhashes sysvar.
+@@ -283,6 +288,10 @@ pub fn execute_block_proto(context: &ProtoBlockContext) -> ProtoBlockEffects {
+     bank.update_recent_blockhashes();
+ 
+     bank.freeze();
++    if let Some(mut solcap) = solcap {
++        solcap.record(&bank, u64::MAX);
++        solcap.finish(&bank);
++    }
+     let cost_tracker = bank.read_cost_tracker().unwrap();
+ 
+     // Emit changed-account bank-hash details for differential-fuzz mismatch analysis.
+@@ -384,6 +393,89 @@ pub fn execute_block_proto(context: &ProtoBlockContext) -> ProtoBlockEffects {
+     }
+ }
+ 
++/// statesyn: records account states in Firedancer's solcap format, into the
++/// file named by `STATESYN_SOLCAP`. Index 0 is the start of the slot, i+1 is
++/// transaction i and `u64::MAX` is the end of the slot.
++struct StatesynSolcap {
++    out: std::io::BufWriter<std::fs::File>,
++    slot: u32,
++    recorded: HashMap<Pubkey, AccountSharedData>,
++}
++
++impl StatesynSolcap {
++    fn create(slot: u64) -> Option<Self> {
++        let path = std::env::var_os("STATESYN_SOLCAP")?;
++        let mut this = Self {
++            out: std::io::BufWriter::new(std::fs::File::create(path).unwrap()),
++            slot: slot as u32, // solcap holds 32 bits, as Firedancer truncates it
++            recorded: HashMap::new(),
++        };
++        let mut section = 0x1A2B_3C4Du32.to_le_bytes().to_vec();
++        section.extend([1, 0, 0, 0]);
++        section.extend(u64::MAX.to_le_bytes());
++        this.block(0x0A0D_0D0A, section);
++        this.block(1, vec![147, 0, 0, 0, 0, 0, 0, 0]);
++        Some(this)
++    }
++
++    /// Writes one pcapng block, padded to 4 bytes.
++    fn block(&mut self, kind: u32, mut body: Vec<u8>) {
++        use std::io::Write as _;
++        body.resize(body.len().next_multiple_of(4), 0);
++        let len = u32::try_from(body.len()).unwrap().checked_add(12).unwrap();
++        for part in [&kind.to_le_bytes(), &len.to_le_bytes(), &body[..], &len.to_le_bytes()] {
++            self.out.write_all(part).unwrap();
++        }
++    }
++
++    fn message(&mut self, kind: u32, txn_index: u64, payload: &[u8]) {
++        let mut message = kind.to_le_bytes().to_vec();
++        message.extend(self.slot.to_le_bytes());
++        message.extend(txn_index.to_le_bytes());
++        message.extend(payload);
++        let len = u32::try_from(message.len()).unwrap().to_le_bytes();
++        let mut body = vec![0; 12];
++        body.extend(len);
++        body.extend(len);
++        body.extend(message);
++        self.block(6, body);
++    }
++
++    /// Records every account of this slot whose state is new since the last call.
++    fn record(&mut self, bank: &Bank, txn_index: u64) {
++        let accounts_db = &bank.rc.accounts.accounts_db;
++        for (pubkey, account) in
++            accounts_db.get_pubkey_account_for_slot(bank.slot(), bank.bank_id())
++        {
++            if self.recorded.get(&pubkey) == Some(&account) {
++                continue;
++            }
++            let mut payload = pubkey.to_bytes().to_vec();
++            payload.extend(account.lamports().to_le_bytes());
++            payload.extend(account.owner().to_bytes());
++            payload.extend([u8::from(account.executable()), 0, 0, 0]);
++            payload.extend((account.data().len() as u64).to_le_bytes());
++            payload.extend(account.data());
++            self.message(1, txn_index, &payload);
++            self.recorded.insert(pubkey, account);
++        }
++    }
++
++    fn finish(mut self, bank: &Bank) {
++        use std::io::Write as _;
++        let details = SlotDetails::new_from_bank(bank, true).unwrap();
++        let components = details.bank_hash_components.unwrap();
++        let checksum: Hash = components.accounts_lt_hash_checksum.parse().unwrap();
++        let mut payload = Vec::new();
++        for hash in [bank.hash(), bank.parent_hash(), checksum, bank.last_blockhash()] {
++            payload.extend(hash.to_bytes());
++        }
++        payload.extend(bank.signature_count().to_le_bytes());
++        self.message(2, 0, &payload);
++        self.out.flush().unwrap();
++    }
++}
++
+ /// Create account state for each active feature in the given feature set.
+ fn feature_accounts_from_proto(
+     proto_features: &protos::FeatureSet,

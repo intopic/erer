@@ -1,7 +1,6 @@
 # Progress
 
-**Phase:** 1. GATE 0 runs in the Actions workflow `gate0`; no passing run yet.
-GATE 1 passes on the development machine; its CI workflow is `ci`.
+**Phase:** 2. GATE 0 passed. GATE 1 passed. GATE 2 has not run yet.
 
 ## Done
 
@@ -10,6 +9,8 @@ GATE 1 passes on the development machine; its CI workflow is `ci`.
   solcap-tools, solfuzz-agave (archived), SIMD-0215.
 - Existing tools found and probed (D1). Account hash fields found (D2).
   Pins (D3). Scope narrowed by the maintainer (D1). DESIGN.md written.
+- GATE 0, MEASURED in Actions (`results/phase0/gate0.txt`): both clients pass
+  the same 570 block and 7,594 transaction fixtures.
 - Library and CLI. GATE 1, MEASURED locally (`results/phase1/gate1-local.txt`):
   10,000 of 10,000 random planted differences located exactly (slot, accounts,
   first transaction) against an independent brute-force check; 10,000 pairs
@@ -26,8 +27,8 @@ GATE 1 passes on the development machine; its CI workflow is `ci`.
 
 ## Next step
 
-Get GATE 0 and the `ci` workflow to pass, then Phase 2 as described in
-CLAUDE.md.
+Get the `gate2` workflow to pass: both clients with the capture patches from
+`patches/`, run by `harness/`, compared by statesyn.
 
 ## Commands
 
@@ -39,6 +40,11 @@ libclang-dev, pkg-config, protobuf-compiler):
 GATE 1 on any system with Rust:
 
     scripts/gate1.sh
+
+GATE 2 on Ubuntu or WSL 2 (same packages as GATE 0; needs sudo once, to allow
+large memory reservations):
+
+    scripts/gate2.sh
 
 Probe of existing tools (needs Python 3 and Rust):
 

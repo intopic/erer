@@ -1,0 +1,60 @@
+name: gate2
+on:
+  push:
+    branches: [main]
+    paths:
+      - pins.env
+      - 'patches/*-capture.patch'
+      - 'harness/**'
+      - 'src/**'
+      - scripts/build-patched.sh
+      - scripts/gate2.sh
+      - .github/workflows/gate2.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gate2-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        client: [agave, firedancer]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/out/${{ matrix.client }}-capture
+          key: ${{ matrix.client }}-capture-${{ hashFiles('pins.env', 'scripts/build-patched.sh', format('patches/{0}-capture.patch', matrix.client)) }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libudev-dev libclang-dev pkg-config protobuf-compiler
+          bash scripts/build-patched.sh ${{ matrix.client }} ${{ matrix.client }}-capture ${{ matrix.client }}-capture
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [block, txn, instr]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/out/agave-capture
+          key: agave-capture-${{ hashFiles('pins.env', 'scripts/build-patched.sh', 'patches/agave-capture.patch') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/out/firedancer-capture
+          key: firedancer-capture-${{ hashFiles('pins.env', 'scripts/build-patched.sh', 'patches/firedancer-capture.patch') }}
+          fail-on-cache-miss: true
+      - run: sudo prlimit --pid $$ --memlock=-1:-1 && bash scripts/gate2.sh ${{ matrix.set }}

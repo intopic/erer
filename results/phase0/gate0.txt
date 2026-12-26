@@ -1,0 +1,6 @@
+# GATE 0, https://github.com/intopic/erer/actions/runs/51993376674, commit da14030, ubuntu-24.04
+# Each client's own fixture runner, unpatched, at the commits in pins.env
+firedancer txn: 7594/7594 passed in 2s
+agave txn: 7594/7594 passed in 3s
+firedancer block: 570/570 passed in 1s
+agave block: 570/570 passed in 2s

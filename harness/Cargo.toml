@@ -1,0 +1,17 @@
+[package]
+name = "statesyn-harness"
+version = "0.1.0"
+edition = "2024"
+description = "Runs public fixtures through both clients' test libraries and compares the captures"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+bs58 = "0.5"
+libloading = "0.8"
+prost = "0.14"
+protosol = "=19.0.0"
+serde_json = "1"
+statesyn = { path = ".." }
+
+[workspace]
