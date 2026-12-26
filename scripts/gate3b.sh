@@ -132,8 +132,9 @@ TOML
     echo "Firedancer stopped with exit code $ok."
     if grep -q "replaying from slot" "$run/log"; then
       echo "The replay had begun. Details are only in the local log files."
-      # These come from the input files, not from executing a block.
-      grep -h "^ERR" "$run/log" | grep -E "No bank hash available|no slots to replay|from backtest source" || true
+      # Shown: errors of the input files and of starting the program. Those do
+      # not come from executing a block.
+      grep -h "^ERR" "$run/log" | grep -E "No bank hash available|no slots to replay|from backtest source| src/(util|app|disco)/|\[(un)?privileged_init\]" || true
     else
       grep -hv "^INFO" "$run/log" "$run/stderr" | tail -n 40
     fi
