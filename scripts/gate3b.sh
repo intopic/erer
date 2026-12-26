@@ -38,7 +38,7 @@ done < chain/deactivated-features.txt
   --limit-blockstore-size 1000000000 --slots-per-epoch 64 "${off[@]}" > "$logs/validator.log" 2>&1 &
 validator=$!
 trap 'kill $validator 2>/dev/null || true' EXIT
-last=$("$tool" drive $port $min_slots) || {
+last=$(timeout 600 "$tool" drive $port $min_slots) || {
   grep -E "ERROR|panicked" "$logs/validator.log" | tail -n 20
   tail -n 5 "$logs/validator.log"
   exit 1
@@ -51,7 +51,7 @@ trap - EXIT
 step "Agave replays it from genesis, up to slot $last"
 verify() { # <copy of the ledger> <arguments>
   cp -r "$ledger" "$dir/$1"
-  "$ag/agave-ledger-tool" --ledger "$dir/$1" verify --no-snapshot --halt-at-slot "$last" \
+  timeout 300 "$ag/agave-ledger-tool" --ledger "$dir/$1" verify --no-snapshot --halt-at-slot "$last" \
     --abort-on-invalid-block "${@:2}" > "$logs/$1.log" 2>&1 || { tail -n 20 "$logs/$1.log"; return 1; }
 }
 echo "{\"libpath\": \"$ag/libstatesyn_geyser.so\"}" > "$dir/plugin.json"
@@ -62,11 +62,13 @@ wait $writes
 "$tool" describe "$dir/slots.json" $min_slots
 "$tool" capture "$dir/writes" "$dir/slots.json" "$dir/agave.solcap" "$dir/base.solcap"
 
-"$fd/blockstore2shredcap" --rocksdb "$ledger/rocksdb" --out "$dir/shreds.pcapng.zst" --zstd \
+step "The blocks are converted for Firedancer"
+timeout 300 "$fd/blockstore2shredcap" --rocksdb "$ledger/rocksdb" --out "$dir/shreds.pcapng.zst" --zstd \
   > "$logs/shredcap.log" 2>&1 || { tail -n 20 "$logs/shredcap.log"; exit 1; }
 
 # replay <name> [VARIABLE=value]...: Firedancer replays the chain from genesis.
-# Its log says which hashes match, so it is shown only if the replay never began.
+# Its log says where hashes differ, so it is shown only if it has nothing of the
+# kind.
 replay() {
   local name=$1 run="$dir/firedancer-$1" ok=0
   shift
@@ -114,15 +116,16 @@ telemetry = false
     capture_start_slot = 1
     solcap_capture = "$dir/$name.solcap"
 TOML
-  sudo env FD_BACKTEST_SHARED_HOST=1 "$@" timeout 600 "$fd/firedancer-dev" backtest \
+  sudo env FD_BACKTEST_SHARED_HOST=1 "$@" timeout 300 "$fd/firedancer-dev" backtest \
     --config "$run/config.toml" --no-watch > "$run/stderr" 2>&1 || ok=$?
   sudo chown -R "$(id -u):$(id -g)" "$dir"
   if ((ok)); then
     echo "Firedancer stopped with exit code $ok."
-    if grep -qiE "bank hash|matches|mismatch|dead|fork|invalid|footer" "$run/log" "$run/stderr"; then
-      echo "The replay had begun. Details are only in the local log files."
+    if grep -qiE "mismatch|dead|hard fork|invalid|footer|executed" "$run/log" "$run/stderr"; then
+      echo "Details are only in the local log files."
     else
-      tail -n 40 "$run/log" "$run/stderr"
+      # No sign of a difference: show why it stopped.
+      grep -hvi "bank hash" "$run/log" "$run/stderr" | tail -n 40
     fi
     return 1
   fi
