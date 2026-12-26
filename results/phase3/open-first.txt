@@ -1,0 +1,53 @@
+# gate3.sh open, Actions run 52001227696, commit 3b43dd7, 2026-12-26
+control: no fault selected, 569 fixtures of set block, all as expected, no difference reported
+control: no fault selected, 5564 fixtures of set txn, all as expected, no difference reported
+
+fault	set	fixtures	state changed in	located	only the faulty accounts	sequence: slot	transaction	account	ms	name
+3	open	txn	5	5	5	yes	yes	yes	1	commit: last byte of the vote account's owner flipped
+6	open	txn	556	556	556	yes	yes	yes	1	commit: write of the fee payer missing
+7	open	txn	4	4	4	yes	yes	yes	1	commit: write of the vote account missing
+10	open	txn	81	81	81	yes	yes	yes	1	commit: write of another account missing
+11	open	txn	556	556	556	yes	yes	yes	1	commit: fee payer gets one byte of data
+15	open	block	387	387	387	yes	yes	yes	18	rollback: fee of a failed transaction charged twice
+17	open	block	2	2	2	yes	yes	yes	18	rollback: writes of a failed transaction kept
+18	open	block	3	3	3	yes	yes	yes	19	rollback: nonce not advanced after a failed transaction
+20	open	block	5	5	5	yes	yes	yes	20	fee: signatures checked by precompiles not charged
+22	open	txn	30	30	30	yes	yes	yes	1	fee: priority fee rounded down
+23	open	txn	35	35	35	yes	yes	yes	1	fee: priority fee not charged
+27	open	block	87	87	87	yes	NO	NO	18	fee payout: reward paid to an invalid collector
+28	open	block	300	300	300	yes	yes	yes	20	fee payout: valid collector rejected
+31	open	block	24	24	24	yes	yes	yes	20	slot end: incinerator not emptied
+34	open	block	26	26	26	yes	yes	yes	19	sysvar: clock epoch taken from the parent slot
+35	open	block	569	569	569	yes	yes	yes	17	sysvar: clock time one second too low
+37	open	block	569	569	569	yes	yes	yes	17	sysvar: slot hashes not updated
+43	open	block	569	569	569	yes	yes	yes	18	sysvar: recent blockhashes data 40 bytes shorter
+44	open	block	569	569	569	yes	yes	yes	17	sysvar: slot history next slot not advanced
+47	open	block	2	2	2	yes	yes	yes	16	rent: sysvar balance lowered to the rent minimum
+48	open	block	2	2	2	yes	yes	yes	21	rent: top-up of a sysvar one lamport too low
+51	open	block	26	26	26	yes	yes	yes	17	rent: top-up of stake history one lamport too low
+52	open	block	5	5	0	yes	yes	yes	26	feature gate: activation slot one too high
+53	open	block	3	3	0	yes	yes	yes	21	feature gate: some pending features not activated
+56	open	block	5	5	0	yes	yes	yes	21	feature gate: new rent price ignored
+58	open	block	13	13	10	yes	yes	yes	19	epoch: stake history activating and deactivating swapped
+59	open	block	26	26	26	yes	yes	yes	18	epoch: stake history effective stake one too high
+60	open	block	24	24	24	yes	yes	yes	20	epoch: validator admission fee not taken
+62	open	block	2	2	2	yes	yes	yes	20	rewards: vote reward missing
+64	open	block	2	2	2	yes	yes	yes	18	rewards: credits observed not advanced
+67	open	block	2	2	0	yes	yes	yes	23	rounding: odd lamport of the commission split goes to the staker
+69	open	block	3	3	3	yes	yes	yes	19	rewards: reward period stays active
+71	open	block	26	26	26	yes	yes	yes	24	rewards: reward distribution starts one block late
+73	open	txn	2	2	2	yes	yes	yes	1	vote program: new withdrawer ignored
+78	open	txn	37	37	37	yes	yes	yes	1	nonce: stored fee one lamport too high
+
+set open: 35 faults, 35 change the state
+one sequence of 30 slots per fault:
+tool	detected in the right slot	account	transaction	all three	median ms
+statesyn	35	34	34	34	18
+statesyn, Agave JSON	35	33	0	0	-
+solcap-tools	22	22	0	0	286
+bank hash only	35	0	0	0	-
+every fixture in a slot of its own:
+  state changed: 4557 slots with 17147 transactions, located 4557 (4539 name only the faulty accounts)
+  without --base: right transaction named in 4557, wrongly called exact in 0
+  state not changed: 59746 slots, 0 false alarms
+  fixture rejected or client stopped: 567

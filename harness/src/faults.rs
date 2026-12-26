@@ -41,6 +41,8 @@ use {
 
 /// Slots in the sequence that both tools are timed on.
 const SEQUENCE: usize = 30;
+/// Sequences without any fault, per fixture set, to count false alarms.
+const QUIET: usize = 20;
 /// The first wrong slot is one of the first this many.
 const FIRST_WRONG: usize = 25;
 const FIRST_SLOT: u64 = 1000;
@@ -50,7 +52,7 @@ const TRANSACTIONS: usize = 10;
 const TRIES: usize = 500;
 const MOST_CRASHES: usize = 10;
 /// A client that needs longer for one fixture is stopped.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(5);
 /// Most time for one fault on one set. It only stops faults that make the
 /// client very slow.
 const MOST_TIME: Duration = Duration::from_secs(240);
@@ -650,11 +652,13 @@ struct Row {
 struct Sequence {
     statesyn: Verdict,
     statesyn_ms: u128,
+    note: String,
     /// With Agave's own JSON format on one side.
     native: Verdict,
     bank_hash_slot: bool,
     solcap_tools: Verdict,
     solcap_tools_ms: u128,
+    solcap_tools_note: String,
 }
 
 pub fn measure(
@@ -672,6 +676,10 @@ pub fn measure(
         Public::load(setup, Kind::Block)?,
         Public::load(setup, Kind::Txn)?,
     ];
+    let programs = [statesyn, solcap_tools];
+    for public in &sets {
+        quiet(setup, public, programs)?;
+    }
     let rows = for_each(&list, |fault| {
         let kind = fault.kind.ok_or("no fixture set")?;
         let public = sets.iter().find(|s| s.kind == kind).ok_or("no fixtures")?;
@@ -689,14 +697,8 @@ pub fn measure(
             judge_case(case, &built, &mut row)?;
         }
         if row.changed > 0 {
-            row.sequence = Some(judge_sequence(
-                setup,
-                &out,
-                public,
-                &cases,
-                &mut choice,
-                [statesyn, solcap_tools],
-            )?);
+            let files = write_sequence(setup, &out, public, &cases, &mut choice)?;
+            row.sequence = Some(judge_sequence(&files, programs)?);
         }
         std::fs::remove_dir_all(&out)?;
         Ok(row)
@@ -785,17 +787,27 @@ fn last_per_stage(writes: Vec<Write>) -> Vec<Write> {
     kept
 }
 
+/// The files both tools get, and where the first difference is.
+struct Files {
+    a: PathBuf,
+    b: PathBuf,
+    /// `a` as Agave writes it.
+    a_json: PathBuf,
+    slot: u64,
+    truth: Option<Truth>,
+    bank_hash_slot: bool,
+}
+
 /// Many slots in one file per side, as a user has them. The fixtures are
 /// independent, so every slot starts by writing its own earlier state on both
 /// sides. The fault first changes the state in a chosen slot.
-fn judge_sequence(
+fn write_sequence(
     setup: &Setup,
     out: &Path,
     public: &Public,
     cases: &[Case],
     choice: &mut Choice,
-    [statesyn, solcap_tools]: [&str; 2],
-) -> Result<Sequence, Failure> {
+) -> Result<Files, Failure> {
     let pick = |changed: bool| -> Vec<usize> {
         let usable = |i: &usize| !cases[*i].no_state && cases[*i].changed == changed;
         (0..cases.len()).filter(usable).collect()
@@ -810,7 +822,9 @@ fn judge_sequence(
     let mut captures = [Capture::default(), Capture::default()];
     let mut truth = None;
     for position in 0..SEQUENCE {
-        let from = if position == first || same.is_empty() {
+        let from = if wrong.is_empty() {
+            &same
+        } else if position == first || same.is_empty() {
             &wrong
         } else if position < first || choice.below(2) == 0 {
             &same
@@ -832,36 +846,71 @@ fn judge_sequence(
     let [a, b] = &captures;
     let bank_hash = |c: &Capture, n: &u64| c.slots[n].bank.bank_hash;
     let first_hash = a.slots.keys().find(|n| bank_hash(a, n) != bank_hash(b, n));
+    let files = Files {
+        a: out.join("a.solcap"),
+        b: out.join("b.solcap"),
+        a_json: out.join("sequence"),
+        slot,
+        truth,
+        bank_hash_slot: first_hash == Some(&slot),
+    };
+    std::fs::create_dir_all(&files.a_json)?;
+    std::fs::write(&files.a, solcap::write(a)?)?;
+    std::fs::write(&files.b, solcap::write(b)?)?;
+    std::fs::write(
+        files.a_json.join("slots.json"),
+        sides::bank_hash_details(a)?,
+    )?;
+    Ok(files)
+}
 
-    let agave_dir = out.join("sequence");
-    std::fs::create_dir_all(&agave_dir)?;
-    let files = [out.join("a.solcap"), out.join("b.solcap")];
-    std::fs::write(&files[0], solcap::write(a)?)?;
-    std::fs::write(&files[1], solcap::write(b)?)?;
-    std::fs::write(agave_dir.join("slots.json"), sides::bank_hash_details(a)?)?;
-
+fn judge_sequence(files: &Files, [statesyn, solcap_tools]: [&str; 2]) -> Result<Sequence, Failure> {
+    let truth = files.truth.as_ref();
     let truth = truth.ok_or("the state changed without a log entry")?;
-    let (verdict, statesyn_ms) = ask_statesyn(statesyn, &files[0], &files[1], slot, &truth)?;
-    let (native, _) = ask_statesyn(statesyn, &agave_dir, &files[1], slot, &truth)?;
-    let (tool, solcap_tools_ms) =
-        ask_solcap_tools(solcap_tools, &agave_dir, &files[1], slot, &truth)?;
+    let (verdict, statesyn_ms, note) = ask_statesyn(statesyn, &files.a, files, truth)?;
+    let (native, _, _) = ask_statesyn(statesyn, &files.a_json, files, truth)?;
+    let (tool, solcap_tools_ms, tool_note) = ask_solcap_tools(solcap_tools, files, truth)?;
     Ok(Sequence {
         statesyn: verdict,
         statesyn_ms,
+        note,
         native,
-        bank_hash_slot: first_hash == Some(&slot),
+        bank_hash_slot: files.bank_hash_slot,
         solcap_tools: tool,
         solcap_tools_ms,
+        solcap_tools_note: tool_note,
     })
 }
 
-fn ask_statesyn(
-    program: &str,
-    a: &Path,
-    b: &Path,
-    slot: u64,
-    truth: &Truth,
-) -> Result<(Verdict, u128), Failure> {
+/// How often each tool reports a difference in sequences without any fault.
+fn quiet(
+    setup: &Setup,
+    public: &Public,
+    [statesyn, solcap_tools]: [&str; 2],
+) -> Result<(), Failure> {
+    let out = setup.work.join(format!("{}-quiet", public.kind));
+    execute(setup, 0, public.kind, &out)?;
+    let (cases, _) = public.cases(&out)?;
+    let mut alarms = [0; 2];
+    for seed in 0..QUIET {
+        let files = write_sequence(setup, &out, public, &cases, &mut Choice(seed as u64))?;
+        let run = |a: &Path| run_statesyn(statesyn, a, &files.b);
+        let codes = [run(&files.a)?.0, run(&files.a_json)?.0];
+        alarms[0] += usize::from(codes != [Some(0), Some(0)]);
+        alarms[1] += usize::from(run_solcap_tools(solcap_tools, &files)?.0.is_some());
+    }
+    println!(
+        "{QUIET} sequences of {SEQUENCE} slots without a fault, set {}: difference reported by \
+         statesyn in {}, by solcap-tools in {}",
+        public.kind, alarms[0], alarms[1]
+    );
+    std::fs::remove_dir_all(out)?;
+    Ok(())
+}
+
+type Ran = (Option<i32>, Vec<u8>, u128);
+
+fn run_statesyn(program: &str, a: &Path, b: &Path) -> Result<Ran, Failure> {
     let start = Instant::now();
     let output = Command::new(program)
         .arg("first-divergence")
@@ -869,10 +918,35 @@ fn ask_statesyn(
         .args(["--json", "--txn-index", "shifted"])
         .output()?;
     let time = start.elapsed().as_millis();
-    if output.status.code() != Some(1) {
-        return Ok((Verdict::default(), time));
+    Ok((output.status.code(), output.stdout, time))
+}
+
+/// What solcap-tools says about the first slot it calls a mismatch.
+fn run_solcap_tools(program: &str, files: &Files) -> Result<(Option<String>, u128), Failure> {
+    let start = Instant::now();
+    let output = Command::new(program)
+        .args(["diff", "-v", "5"])
+        .args([&files.a_json, &files.b])
+        .output()?;
+    let time = start.elapsed().as_millis();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    // "Slot 1003 - MISMATCH", with a colour code before the last word.
+    let mut sections = text.split("\nSlot ").skip(1);
+    let first = sections.find(|s| s.lines().next().is_some_and(|l| l.contains("MISMATCH")));
+    Ok((first.map(str::to_owned), time))
+}
+
+fn ask_statesyn(
+    program: &str,
+    a: &Path,
+    files: &Files,
+    truth: &Truth,
+) -> Result<(Verdict, u128, String), Failure> {
+    let (code, output, time) = run_statesyn(program, a, &files.b)?;
+    if code != Some(1) {
+        return Ok((Verdict::default(), time, "no difference reported".into()));
     }
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let report: serde_json::Value = serde_json::from_slice(&output)?;
     let found = &report["divergences"][0];
     let hit = &found["transaction"];
     let right = serde_json::to_value(Stage::new(truth.stage, 0, TxnIndexing::Shifted))?;
@@ -889,7 +963,13 @@ fn ask_statesyn(
         names(&found["accounts"], Some("pubkey"))
     };
     let (account, only_these) = judge_accounts(truth, &named);
-    let slot = found["slot"] == slot;
+    let slot = found["slot"] == files.slot;
+    let lists = |field: &str| hit[field].as_array().is_some_and(|l| l.contains(&right));
+    let note = format!(
+        "marked {}, right transaction named: {}",
+        hit["certainty"],
+        lists("stages") || lists("earlier_unchecked")
+    );
     Ok((
         Verdict {
             slot,
@@ -898,31 +978,39 @@ fn ask_statesyn(
             only_these: slot && only_these,
         },
         time,
+        note,
     ))
 }
 
 fn ask_solcap_tools(
     program: &str,
-    a: &Path,
-    b: &Path,
-    slot: u64,
+    files: &Files,
     truth: &Truth,
-) -> Result<(Verdict, u128), Failure> {
-    let start = Instant::now();
-    let output = Command::new(program)
-        .args(["diff", "-v", "5"])
-        .args([a, b])
-        .output()?;
-    let time = start.elapsed().as_millis();
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    // "Slot 1003 - MISMATCH", with a colour code before the last word.
-    let mut sections = text.split("\nSlot ").skip(1);
-    let first = sections.find(|s| s.lines().next().is_some_and(|l| l.contains("MISMATCH")));
+) -> Result<(Verdict, u128, String), Failure> {
+    let (first, time) = run_solcap_tools(program, files)?;
     let Some(first) = first else {
-        return Ok((Verdict::default(), time));
+        return Ok((Verdict::default(), time, "no difference reported".into()));
     };
     let found = first.split(' ').next().and_then(|n| n.parse::<u64>().ok());
-    let slot = found == Some(slot);
+    let slot = found == Some(files.slot);
+    let note = format!(
+        "names {} slot, {}, bank hash {}",
+        if found < Some(files.slot) {
+            "an earlier"
+        } else {
+            "a later"
+        },
+        if first.contains("Accounts only in Source") {
+            "accounts listed on one side only"
+        } else {
+            "accounts listed on both sides"
+        },
+        if first.contains("Bank Hash:") {
+            "different"
+        } else {
+            "equal"
+        },
+    );
     let named = |key: &Key| first.contains(&address(key));
     let account = if truth.outcome {
         truth.accounts.iter().any(named)
@@ -937,6 +1025,7 @@ fn ask_solcap_tools(
             only_these: false,
         },
         time,
+        note,
     ))
 }
 
@@ -968,6 +1057,14 @@ fn print(set: &str, list: &[Fault], rows: &[Row]) {
         }
         for (kind, count) in kinds {
             println!("\tmissed in {count} slot(s): {kind}");
+        }
+        if let Some(s) = s {
+            if !s.statesyn.located() {
+                println!("\tsequence, statesyn: {}", s.note);
+            }
+            if !s.solcap_tools.slot {
+                println!("\tsequence, solcap-tools: {}", s.solcap_tools_note);
+            }
         }
     }
 
