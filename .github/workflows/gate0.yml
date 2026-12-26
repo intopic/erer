@@ -1,0 +1,66 @@
+name: gate0
+on:
+  push:
+    branches: [main]
+    paths: [pins.env, 'scripts/*.sh', .github/workflows/gate0.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gate0-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  firedancer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/out/firedancer
+          key: firedancer-${{ hashFiles('pins.env', 'scripts/build-firedancer.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: bash scripts/build-firedancer.sh
+  agave:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/out/agave
+          key: agave-${{ hashFiles('pins.env', 'scripts/build-agave.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libudev-dev libclang-dev pkg-config protobuf-compiler
+          df -h / | tail -1
+          bash scripts/build-agave.sh
+          df -h / | tail -1
+  run:
+    needs: [firedancer, agave]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [block, txn]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/out/firedancer
+          key: firedancer-${{ hashFiles('pins.env', 'scripts/build-firedancer.sh') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/out/agave
+          key: agave-${{ hashFiles('pins.env', 'scripts/build-agave.sh') }}
+          fail-on-cache-miss: true
+      - run: bash scripts/fetch-vectors.sh ${{ matrix.set }}
+      - run: sudo prlimit --pid $$ --memlock=-1:-1 && bash scripts/run-client.sh firedancer ${{ matrix.set }}
+      - run: bash scripts/run-client.sh agave ${{ matrix.set }}

@@ -1,8 +1,17 @@
 # Decisions
 
-## D1. Existing tools already do most of the job (open, maintainer decides)
+## D1. Existing tools already do most of the job: scope narrowed
 
-Phase 0 says to stop if existing tools do the whole job. They do the core of it.
+**Decision (maintainer, 2026-12-26):** build only what is missing: the first
+differing transaction, no false alarms, and JSON output with an exit code. No
+sketch.
+
+Why: Phase 0 says to stop if existing tools do the whole job, and they do the
+core of it.
+
+Consequences: statesyn reads the two existing formats instead of inventing one.
+The sketch, minisketch, capacity and overload parts of the gates no longer
+apply. The other targets are unchanged. CLAUDE.md has the current gates.
 
 What exists (read in source, 2026-12-26):
 
@@ -48,9 +57,10 @@ Firedancer: `src/flamenco/runtime/fd_hashes.c:7` and `:26`.
 Canonical content for statesyn is therefore those fields, and "absent" for any
 account with 0 lamports.
 
-## D3. Candidate pins
+## D3. Pins
 
-Both clients pin the same test-vectors commit at these commits. Not yet built.
+Both clients pin the same test-vectors commit at these commits. The scripts read
+them from `pins.env`.
 
 | Repository | Commit |
 |---|---|

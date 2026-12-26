@@ -1,7 +1,6 @@
 # Progress
 
-**Phase:** 0, stopped at step 3. Waiting for the maintainer's choice on D1 in
-DECISIONS.md.
+**Phase:** 0. GATE 0 runs in the Actions workflow `gate0`; no passing run yet.
 
 ## Done
 
@@ -9,19 +8,22 @@ DECISIONS.md.
 - Current sources read: Agave, Firedancer, protosol, test-vectors,
   solcap-tools, solfuzz-agave (archived), SIMD-0215.
 - Existing tools found and probed (D1). Account hash fields found (D2).
-  Candidate pins (D3).
+  Pins (D3). Scope narrowed by the maintainer (D1). DESIGN.md written.
 
 ## Not done
 
-- Neither client has been built or run. GATE 0 has not been attempted.
-- DESIGN.md, workflows and statesyn code do not exist.
+- statesyn code does not exist.
 
 ## Next step
 
-Get the scope decision for D1, write it in DECISIONS.md, then write DESIGN.md
-and a workflow for GATE 0.
+Get GATE 0 to pass, then Phase 1 as described in CLAUDE.md.
 
 ## Commands
+
+GATE 0 on Ubuntu or WSL 2 (needs git, build-essential, rustup, libudev-dev,
+libclang-dev, pkg-config, protobuf-compiler):
+
+    scripts/gate0.sh
 
 Probe of existing tools (needs Python 3 and Rust):
 

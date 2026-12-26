@@ -48,35 +48,30 @@ Write DESIGN.md.
 GATE 0: both clients, or their test libraries, build and run the same public
 fixture with matching results.
 
-**1. Library (Rust).** For each account written in a slot, x = H_k(pubkey ||
-canonical content), a nonzero element of GF(2^64), same key k on both sides.
-Sketch of capacity c = 64, 512 bytes: the odd power sums x, x^3, ...,
-x^(2c-1). XOR of two sketches is the sketch of the symmetric difference; decode
-with Berlekamp-Massey and root finding. An account written differently by both
-sides costs 2 elements, by one side 1. Map elements back to pubkeys with local
-tables. Over capacity returns an explicit error, never a wrong list; recompute
-the sketch from the decoded result and compare. On overload split by key range,
-then fall back to a full comparison. Support incremental updates and an LtHash
-cross-check. Test 0, 1, 32 and 33+ changes, one-sided writes, deletions,
-duplicates, empty slots, insertion order. Cross-check with minisketch. Fuzz
-every parser.
-GATE 1: 10,000 random trials within capacity all exact; 10,000 overload trials
-all flagged; minisketch agrees. Report build and decode time for 8,000
+**1. Library and CLI (Rust).** Read Agave bank hash details (JSON) and
+Firedancer solcap. Compare only what the state hash commits to. Report the
+first differing slot, then the transaction, then the accounts and fields, as
+text or JSON, with an exit code. Test identical input, every field, one-sided
+writes, deleted accounts, unchanged rewrites, duplicates, empty and missing
+slots, and input order. Fuzz every parser: no panics.
+GATE 1: 10,000 random planted differences all located exactly; 10,000 random
+pairs with equal state but different listings all report no difference; the
+LtHash code agrees with both clients' hash checksums. Report time for 8,000
 accounts.
 
 **2. Connect both clients.** Smallest patch or an existing hook, one common
-format. CLI: `statesyn sketch | diff | first-divergence`. first-divergence
-finds the slot, then the transaction, then the accounts and fields.
+format, with the writes of each transaction.
 GATE 2: at least 10,000 public fixtures or local slots where the clients agree
-give zero differences. Explain and fix every false alarm.
+give zero differences, also with the hash shortcut turned off. Explain and fix
+every false alarm.
 
 **3. Planted faults.** 50 different faults in a copy of one client, one build,
 selected by an environment variable, chosen before tuning; 15 are a hold-out
-set not looked at until the end. Baseline: bank hash only, plus a full account
-list. Report detection rate, correct account, correct slot, time to diagnosis,
-bytes transferred, and how many faults exceed 32 accounts in the first slot.
-GATE 3: at least 95% of faults that change state and fit capacity are located
-correctly, hold-out included. If over 20% exceed capacity in the first slot,
-say the core idea is weak. Then write HANDOFF.md, report, and stop.
+set not looked at until the end. Baselines: bank hash only, and solcap-tools.
+Report detection rate, correct account, transaction and slot, and time to
+diagnosis.
+GATE 3: at least 95% of faults that change state are located correctly,
+hold-out included. Then write HANDOFF.md, report, and stop.
 
-These phases may be narrowed; DECISIONS.md has the current scope.
+The original plan also had a 512-byte set-reconciliation sketch. The maintainer
+dropped it, see DECISIONS.md D1.

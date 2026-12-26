@@ -1,0 +1,67 @@
+# Design
+
+statesyn compares two captures of the same blocks and names the first place
+where the state differs: slot, then transaction, then accounts and fields.
+
+## Inputs
+
+| Source | Format | Has transaction index |
+|---|---|---|
+| Agave `ledger-tool --record-slots` or block harness | bank hash details, JSON file or directory | no |
+| Firedancer replay or block harness | solcap (pcapng) | yes |
+| Agave block harness with statesyn's patch | solcap | yes |
+
+An optional base capture gives the account state before the first slot.
+
+## What counts as a difference
+
+Only what the account hash commits to (DECISIONS.md D2): lamports, data,
+executable, owner. An account with 0 lamports is "absent", whatever its other
+fields say.
+
+A capture lists writes, not changes, and the clients may list different writes
+for the same result. So statesyn keeps the running state of each side and
+compares states, not lists:
+
+1. Start from the base capture, if given.
+2. For each slot in order, apply each side's writes.
+3. An account differs if its state differs after the slot. If only one side
+   wrote it and its earlier state is unknown, the report marks it "unverified"
+   and never counts it as a located difference on its own.
+4. If both sides give the same accounts lattice hash checksum, the account
+   states are equal. Accounts that still look different then point to an
+   incomplete capture, so they become warnings, not differences.
+   `--no-hash-shortcut` turns this rule off. GATE 2 must pass both ways, or the
+   rule could hide errors in statesyn itself.
+
+Slots present on one side only are reported as such, not skipped.
+
+## First transaction
+
+Inside the first differing slot, apply writes in transaction order on both
+sides. The first index after which any account differs is the answer. If only
+one side has indices, statesyn gives the last transaction that wrote the
+account and marks it as a candidate.
+
+Firedancer's replay gives index 0 both to slot-start writes and to the first
+transaction. The patched harnesses use 0 for slot start, i+1 for transaction i
+and N+1 for the end of the slot. `--txn-index native|shifted` selects which.
+
+## Output
+
+`statesyn diff A B` and `statesyn first-divergence A B`, both with `--json`.
+Exit code 0: no difference. 1: difference. 2: error.
+
+## Client patches
+
+- Agave block harness: write the account states after slot start, after each
+  transaction and after the end of the slot, as solcap.
+- Firedancer block harness: pass the capture context to transaction execution
+  and set the transaction index. The capture code itself exists.
+
+## Limits
+
+- Block fixtures hold one slot each. Finding the correct slot needs sequences
+  of slots, which Phase 3 must build.
+- statesyn finds where state first differs in the captures it is given. It
+  does not say which client is right.
