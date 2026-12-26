@@ -1,6 +1,6 @@
 # Progress
 
-**Phase:** 3, finished. GATE 0, 1, 2 and 3 passed.
+**Phase:** 3B, in progress. GATE 0, 1, 2 and 3 passed. GATE 3B has not run yet.
 
 ## Done
 
@@ -69,8 +69,9 @@
 
 ## Next step
 
-None in this repository. The planned work is finished. For another project that
-uses statesyn, see HANDOFF.md.
+Phase 3B, see CLAUDE.md: run a real chain of at least 100 local slots through
+both clients, each from its own previous state, and find delayed faults in it.
+For another project that uses statesyn, see HANDOFF.md.
 
 ## Commands
 

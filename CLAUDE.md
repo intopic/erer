@@ -18,8 +18,9 @@ at once. Commit with the GitHub noreply address, never a private one.
 
 - Everything here is public forever: code, commits, issues, Actions logs and
   artifacts.
-- CI compares the clients only on already public fixtures and on planted
-  faults. CI fuzzes only this repository's own code.
+- CI compares the clients only on already public fixtures, on planted faults,
+  and on the local chain of Phase 3B. For the chain without a fault it prints
+  only pass or fail. CI fuzzes only this repository's own code.
 - Unexpected comparison output: stop the job, keep the raw output in an
   untracked local file (`/local/`), and ask the maintainer before committing,
   logging or uploading anything about it.
@@ -72,6 +73,20 @@ Report detection rate, correct account, transaction and slot, and time to
 diagnosis.
 GATE 3: at least 95% of faults that change state are located correctly,
 hold-out included. Then write HANDOFF.md, report, and stop.
+
+**3B. A real chain.** At least 100 consecutive local slots in which each client
+continues from its own previous state. Independent fixtures placed one after
+another do not count, and neither does synthetic data. Only ordinary
+transactions that succeed: transfers, account creation and closing, token,
+stake and vote. No fuzzing and no unusual inputs.
+GATE 3B: without a fault, zero differences over the whole chain. Then at least
+5 planted silent faults that become visible 10 or more slots later: statesyn
+must find the slot and the transaction where each one started. Compare with
+solcap-tools. In Actions print only pass or fail for the chain. If the clients
+differ without a planted fault, stop, publish no detail and tell the
+maintainer. When the gate passes: one real example in the README, honest
+limits, and a clean rerun of all gates. If the chain is not possible after 3
+different approaches, stop and explain what blocks it.
 
 The original plan also had a 512-byte set-reconciliation sketch. The maintainer
 dropped it, see DECISIONS.md D1.
