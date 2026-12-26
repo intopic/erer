@@ -66,6 +66,7 @@ struct Truth {
 #[derive(Default)]
 struct Block {
     name: String,
+    fixture: PathBuf,
     truth: Option<Truth>,
     /// The bank hash is not the expected one.
     changed: bool,
@@ -183,13 +184,14 @@ fn blocks(
     let mut blocks = Vec::new();
     let mut all_outcomes = HashMap::new();
     for (name, path) in fixtures(Path::new(&setup.fixtures))? {
-        let fixture = RawFixture::decode(&std::fs::read(path)?[..])?;
+        let fixture = RawFixture::decode(&std::fs::read(&path)?[..])?;
         let expected = BlockEffects::decode(&fixture.output[..])?;
         if expected.has_error {
             continue; // both clients reject this block
         }
         let mut block = Block {
             name: name.clone(),
+            fixture: path,
             ..Block::default()
         };
         let output = std::fs::read(out.join(name.clone() + ".out"));
@@ -246,7 +248,7 @@ fn control(setup: &Setup) -> Result<HashMap<String, Outcomes>, Failure> {
         return Err("the build with faults did not pass with no fault selected".into());
     }
     for block in &blocks {
-        let sides = load(setup, &out, &block.name)?;
+        let sides = load(setup, &out, block)?;
         if sides.first_divergence()?.different {
             return Err("the build with faults did not pass with no fault selected".into());
         }
@@ -259,10 +261,10 @@ fn control(setup: &Setup) -> Result<HashMap<String, Outcomes>, Failure> {
     Ok(outcomes)
 }
 
-fn load(setup: &Setup, out: &Path, name: &str) -> Result<Sides, Failure> {
-    let fixture = std::fs::read(Path::new(&setup.fixtures).join(name))?;
+fn load(setup: &Setup, out: &Path, block: &Block) -> Result<Sides, Failure> {
+    let fixture = std::fs::read(&block.fixture)?;
     let input = RawFixture::decode(&fixture[..])?.input;
-    let capture = |dir: &Path| std::fs::read(dir.join(name.to_owned() + ".solcap"));
+    let capture = |dir: &Path| std::fs::read(dir.join(block.name.clone() + ".solcap"));
     Sides::block(&input, [capture(Path::new(&setup.agave))?, capture(out)?])
 }
 
@@ -385,7 +387,7 @@ fn judge_block(setup: &Setup, out: &Path, block: &Block, row: &mut Row) -> Resul
         row.no_state += 1;
         return Ok(());
     }
-    let sides = load(setup, out, &block.name)?;
+    let sides = load(setup, out, block)?;
     let report = sides.first_divergence()?;
     if !block.changed {
         row.unchanged += 1;
@@ -508,7 +510,7 @@ fn judge_sequence(
         if position == first {
             truth = block.truth.clone();
         }
-        let sides = load(setup, out, &block.name)?;
+        let sides = load(setup, out, block)?;
         let number = FIRST_SLOT + position as u64;
         for (whole, capture) in captures.iter_mut().zip(&sides.captures) {
             let mut slot = sides.before();
