@@ -35,6 +35,8 @@ cargo build -q --release --locked
 statesyn="${CARGO_TARGET_DIR:-target}/release/statesyn"
 if [[ ! -x "$OUT/solcap-tools" ]]; then
   checkout "$solcap_tools_repo" "$solcap_tools_commit" "$WORK/solcap-tools"
+  # It has no lock file of its own.
+  cp scripts/solcap-tools.Cargo.lock "$WORK/solcap-tools/Cargo.lock"
   cargo build -q --release --locked --manifest-path "$WORK/solcap-tools/Cargo.toml" --target-dir "$WORK/solcap-tools/target"
   cp "$WORK/solcap-tools/target/release/solcap-tools" "$OUT/solcap-tools"
 fi
