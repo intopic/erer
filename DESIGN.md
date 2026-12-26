@@ -65,7 +65,11 @@ Exit code 0: no difference. 1: difference. 2: error.
 
 ## Limits
 
-- Block fixtures hold one slot each. Finding the correct slot needs sequences
-  of slots, which Phase 3 must build.
+- Agave's own bank hash details have no transaction indices. Against them
+  statesyn finds slot and accounts, and lists transactions as "candidates".
+- Without `--base`, an account that only one client wrote stays "unverified",
+  also if it did not exist before. The transaction is then not called exact.
+- Block fixtures hold one slot each. The sequences in Phase 3 are independent
+  blocks one after the other, not a real chain.
 - statesyn finds where state first differs in the captures it is given. It
   does not say which client is right.

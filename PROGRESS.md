@@ -1,6 +1,6 @@
 # Progress
 
-**Phase:** 3. GATE 0, 1 and 2 passed. GATE 3 has not run yet.
+**Phase:** 3, finished. GATE 0, 1, 2 and 3 passed.
 
 ## Done
 
@@ -28,6 +28,37 @@
   For all 569 blocks the accounts hash recomputed from the capture equals the
   one each client computed.
 
+- GATE 3, MEASURED in Actions (`results/phase3/gate3.txt`): 50 planted faults,
+  15 of them held out until this run.
+  - In a sequence of 30 slots without `--base`: right slot 50 of 50; slot,
+    transaction and all accounts right 49 of 50 (98%), held-out faults 15 of 15.
+  - Each changed fixture in a slot of its own, with the state before it: 7,941
+    of 7,941 located. Slots the fault did not change: 84,877, no false alarm.
+    Without `--base` no transaction was wrongly called exact.
+  - The one miss: "fee payout: reward paid to an invalid collector" (fault 27).
+    Only the faulted client wrote the account, and without `--base` statesyn
+    cannot know that it did not exist before. It said "candidates" and named
+    the right place among them. With the state before the block it is exact.
+  - solcap-tools: the first mismatch it prints is the right slot in 31 of 50.
+    It also prints mismatches in 20 of 20 block sequences without any fault,
+    because it reports accounts that only one client lists although the bank
+    hashes agree. If the bank hashes are read first, the slot is right in 50
+    and the accounts in 48.
+  - With Agave's own JSON on one side: slot 50, accounts 47, exact transaction
+    0, because that format has no transaction indices.
+  - Time to diagnosis, median: 23 ms, solcap-tools 283 ms.
+
+## What GATE 3 does and does not show
+
+- 13 of the 50 faults are measured on slots put together from public
+  transactions, see DECISIONS.md D4. No transaction in the public blocks
+  succeeds at the pinned commits, so the blocks alone cannot test execution.
+- Some faults reach few fixtures: two of them one transaction, twelve of
+  them two or three blocks or transactions.
+- Fault 47 makes the client hang, so only 2 of 569 blocks were compared.
+- The faults are simple and were planted by the same author as the tool. The
+  fixed selection rule and the held-out set limit that bias, not remove it.
+
 ## What GATE 2 does and does not show
 
 - The 569 blocks are the strong part: real captures, written during execution.
@@ -36,10 +67,8 @@
 
 ## Next step
 
-Phase 3: `patches/firedancer-faults.patch` plants the faults and logs the truth.
-First count which faults the public blocks reach, without running statesyn on
-them. Then freeze the list of 50 with its 15 hold-out faults, and only then
-measure.
+None in this repository. The planned work is finished. For another project that
+uses statesyn, see HANDOFF.md.
 
 ## Commands
 
@@ -56,6 +85,10 @@ GATE 2 on Ubuntu or WSL 2 (same packages as GATE 0; needs sudo once, to allow
 large memory reservations):
 
     scripts/gate2.sh
+
+GATE 3 on Ubuntu or WSL 2 (same needs as GATE 2):
+
+    scripts/gate3.sh all
 
 Probe of existing tools (needs Python 3 and Rust):
 

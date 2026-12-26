@@ -24,4 +24,6 @@ checkout() {
 # Linux refuses that by default. The setting lasts until the next restart.
 allow_large_reservations() {
   [[ "$(cat /proc/sys/vm/overcommit_memory)" == 1 ]] || sudo sysctl -q vm.overcommit_memory=1
+  # It also locks memory. This limit is for this shell and what it starts.
+  [[ "$(ulimit -l)" == unlimited ]] || sudo prlimit --pid $$ --memlock=-1:-1
 }

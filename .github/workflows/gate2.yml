@@ -57,4 +57,4 @@ jobs:
           path: work/out/firedancer-capture
           key: firedancer-capture-${{ hashFiles('pins.env', 'scripts/build-patched.sh', 'patches/firedancer-capture.patch') }}
           fail-on-cache-miss: true
-      - run: sudo prlimit --pid $$ --memlock=-1:-1 && bash scripts/gate2.sh ${{ matrix.set }}
+      - run: scripts/gate2.sh ${{ matrix.set }}

@@ -54,7 +54,7 @@ jobs:
           path: work/out/firedancer-faults
           key: firedancer-faults-${{ hashFiles('pins.env', 'scripts/build-patched.sh', 'patches/firedancer-*.patch') }}
           fail-on-cache-miss: true
-      - run: sudo prlimit --pid $$ --memlock=-1:-1 && scripts/gate3.sh "$WHAT" "$PART"
+      - run: scripts/gate3.sh "$WHAT" "$PART"
         env:
           WHAT: ${{ inputs.what || 'all' }}
           PART: ${{ matrix.part }}
