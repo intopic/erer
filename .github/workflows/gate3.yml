@@ -1,0 +1,32 @@
+name: gate3
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        type: choice
+        options: [reach, open, holdout, all]
+permissions:
+  contents: read
+concurrency:
+  group: gate3-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  faults:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # The unchanged Agave build comes from the gate2 workflow.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/out/agave-capture
+          key: agave-capture-${{ hashFiles('pins.env', 'scripts/build-patched.sh', 'patches/agave-capture.patch') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/out/firedancer-faults
+          key: firedancer-faults-${{ hashFiles('pins.env', 'scripts/build-patched.sh', 'patches/firedancer-*.patch') }}
+      - run: sudo prlimit --pid $$ --memlock=-1:-1 && bash scripts/gate3.sh "$WHAT"
+        env:
+          WHAT: ${{ inputs.what }}

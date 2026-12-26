@@ -2,26 +2,14 @@
 //! statesyn must find no difference.
 
 use {
-    crate::{Failure, fixtures, run::RawFixture},
-    base64::{Engine, prelude::BASE64_STANDARD},
+    crate::{Failure, fixtures, run::RawFixture, sides::Sides},
     prost::Message,
-    protosol::protos::{
-        AcctState, BlockContext, BlockEffects, InstrContext, InstrEffects, TxnResult,
-        acct_state::DataRepr,
-    },
+    protosol::protos::{BlockEffects, InstrContext, InstrEffects, TxnResult},
     statesyn::{
-        bhd,
         compare::{Options, TxnIndexing, compare},
-        lthash::LtHash,
-        model::{Account, Capture, Key, Slot, State, Write},
         report::{Report, Stage},
-        solcap,
     },
-    std::{
-        collections::{BTreeMap, HashMap},
-        io::Write as _,
-        path::Path,
-    },
+    std::{collections::BTreeMap, io::Write as _, path::Path},
 };
 
 #[derive(Default)]
@@ -106,7 +94,7 @@ pub fn check(
             _ => return Err(format!("unknown set {set}").into()),
         };
         let (agree, sides) = sides;
-        let alarms = sides.alarms(&mut totals)?;
+        let alarms = alarms(&sides, &mut totals)?;
         if agree != [true, true] {
             totals.unexpected += 1;
             writeln!(
@@ -154,159 +142,41 @@ struct Alarm {
     text: String,
 }
 
-/// One fixture as statesyn sees it.
-struct Sides {
-    base: Option<Capture>,
-    captures: [Capture; 2],
-    /// Blocks only: the accounts hash before the slot.
-    parent_hash: Option<LtHash>,
-}
-
-fn key(bytes: &[u8]) -> Result<Key, Failure> {
-    Ok(bytes
-        .try_into()
-        .map_err(|_| "an address is not 32 bytes long")?)
-}
-
-/// Effects hold a hash in place of the account data. It then stands for it.
-fn account(state: &AcctState) -> Result<Account, Failure> {
-    Ok(Account {
-        lamports: state.lamports,
-        owner: key(&state.owner).unwrap_or_default(),
-        executable: state.executable,
-        data: match &state.data_repr {
-            Some(DataRepr::Data(data)) => data.clone(),
-            Some(DataRepr::DataHash(hash)) => hash.to_le_bytes().to_vec(),
-            None => Vec::new(),
-        },
-    })
-}
-
-fn one_slot(number: u64, accounts: &[AcctState]) -> Result<Capture, Failure> {
-    let mut slot = Slot::default();
-    for state in accounts {
-        slot.writes.push(Write {
-            txn_index: Some(1),
-            key: key(&state.address)?,
-            state: account(state)?.into_state(),
-        });
-    }
-    Ok(Capture {
-        slots: BTreeMap::from([(number, slot)]),
-    })
-}
-
-/// The accounts in Agave's bank hash details format.
-fn json(accounts: &[AcctState]) -> Result<Vec<u8>, Failure> {
-    let mut list = Vec::new();
-    for state in accounts {
-        let a = account(state)?;
-        list.push(serde_json::json!({
-            "pubkey": bs58::encode(&state.address).into_string(),
-            "owner": bs58::encode(a.owner).into_string(),
-            "lamports": a.lamports,
-            "executable": a.executable,
-            "data": BASE64_STANDARD.encode(&a.data),
-        }));
-    }
-    let zero = bs58::encode([0; 32]).into_string();
-    Ok(serde_json::to_vec(&serde_json::json!({
-        "account_data_encoding": "base64",
-        "bank_hash_details": [{"slot": 1, "bank_hash": zero, "accounts": list}],
-    }))?)
-}
-
-impl Sides {
-    fn block(input: &[u8], captures: [Vec<u8>; 2]) -> Result<Self, Failure> {
-        let context = BlockContext::decode(input)?;
-        let bank = context.bank.ok_or("a block fixture has no bank")?;
-        let parent: &[u8; statesyn::lthash::BYTES] = bank.parent_lt_hash[..].try_into()?;
-        let [a, b] = captures;
-        Ok(Self {
-            base: Some(one_slot(0, &context.acct_states)?),
-            captures: [solcap::parse(&a)?, solcap::parse(&b)?],
-            parent_hash: Some(LtHash::from_bytes(parent)),
-        })
-    }
-
-    /// Agave's effects go through the JSON reader and Firedancer's through the
-    /// solcap reader, so both see real account data. The input holds full data
-    /// and transaction effects hold hashes, so those have no usable base.
-    fn effects(
-        base: Option<Vec<AcctState>>,
-        written: [Vec<AcctState>; 2],
-    ) -> Result<Self, Failure> {
-        let base = base.filter(|_| {
-            let mut states = written.iter().flatten();
-            states.all(|s| !matches!(s.data_repr, Some(DataRepr::DataHash(_))))
-        });
-        Ok(Self {
-            base: base.map(|accounts| one_slot(0, &accounts)).transpose()?,
-            captures: [
-                bhd::parse(&json(&written[0])?)?,
-                solcap::parse(&solcap::write(&one_slot(1, &written[1])?)?)?,
-            ],
-            parent_hash: None,
-        })
-    }
-
-    fn alarms(&self, totals: &mut Totals) -> Result<Vec<Alarm>, Failure> {
-        let mut alarms = Vec::new();
-        let [a, b] = &self.captures;
-        totals.compared += 1;
-        totals.accounts += a.slots.values().map(|s| s.writes.len()).sum::<usize>();
-        for strict in [false, true] {
-            let options = Options {
-                base: self.base.as_ref(),
-                strict,
-                txn_indexing: TxnIndexing::Shifted,
-                ..Options::default()
-            };
-            let report = compare(a, b, &options)?;
-            if report.different || !report.warnings.is_empty() {
-                alarms.push(Alarm {
-                    kind: kind(strict, &report),
-                    text: report.to_string(),
-                });
-            }
+fn alarms(sides: &Sides, totals: &mut Totals) -> Result<Vec<Alarm>, Failure> {
+    let mut alarms = Vec::new();
+    let [a, b] = &sides.captures;
+    totals.compared += 1;
+    totals.accounts += a.slots.values().map(|s| s.writes.len()).sum::<usize>();
+    for strict in [false, true] {
+        let options = Options {
+            base: sides.base.as_ref(),
+            strict,
+            txn_indexing: TxnIndexing::Shifted,
+            ..Options::default()
+        };
+        let report = compare(a, b, &options)?;
+        if report.different || !report.warnings.is_empty() {
+            alarms.push(Alarm {
+                kind: kind(strict, &report),
+                text: report.to_string(),
+            });
         }
-        for (side, capture) in self.captures.iter().enumerate() {
-            let Some(parent) = &self.parent_hash else {
-                continue;
-            };
-            if self.recompute(parent, capture) {
-                totals.hashes_confirmed[side] += 1;
-            } else {
-                let client = ["agave", "firedancer"][side];
-                alarms.push(Alarm {
-                    kind: format!("accounts hash of {client} does not follow from its capture"),
-                    text: String::new(),
-                });
-            }
-        }
-        Ok(alarms)
     }
-
-    /// Parent hash, minus old states, plus new states, against the recorded one.
-    fn recompute(&self, parent: &LtHash, capture: &Capture) -> bool {
-        let base = self.base.iter().flat_map(|c| c.slots.values());
-        let mut states: HashMap<Key, State> = HashMap::new();
-        for write in base.flat_map(|s| &s.writes) {
-            states.insert(write.key, write.state.clone());
+    for (side, capture) in sides.captures.iter().enumerate() {
+        let Some(parent) = &sides.parent_hash else {
+            continue;
+        };
+        if sides.recompute(parent, capture) {
+            totals.hashes_confirmed[side] += 1;
+        } else {
+            let client = ["agave", "firedancer"][side];
+            alarms.push(Alarm {
+                kind: format!("accounts hash of {client} does not follow from its capture"),
+                text: String::new(),
+            });
         }
-        let mut hash = parent.clone();
-        let mut recorded = None;
-        for slot in capture.slots.values() {
-            let mut writes: Vec<&Write> = slot.writes.iter().collect();
-            writes.sort_by_key(|w| w.txn_index);
-            for write in writes {
-                let old = states.insert(write.key, write.state.clone()).flatten();
-                hash.update(&write.key, &old, &write.state);
-            }
-            recorded = slot.bank.accounts_lt_hash_checksum;
-        }
-        recorded == Some(hash.checksum())
     }
+    Ok(alarms)
 }
 
 /// What a report says, without naming accounts or values.

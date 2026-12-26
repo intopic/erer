@@ -1,0 +1,894 @@
+diff --git a/src/flamenco/rewards/fd_rewards.c b/src/flamenco/rewards/fd_rewards.c
+index a1d1e8b..052c7a7 100644
+--- a/src/flamenco/rewards/fd_rewards.c
++++ b/src/flamenco/rewards/fd_rewards.c
+@@ -8,6 +8,7 @@
+ #include "../runtime/sysvar/fd_sysvar_epoch_schedule.h"
+ #include "../runtime/sysvar/fd_sysvar_rent.h"
+ #include "../runtime/fd_hashes.h"
++#include "../runtime/fd_statesyn_fault.h"
+ #include "../../ballet/lthash/fd_lthash_adder.h"
+ #include "../stakes/fd_stakes.h"
+ #include "../runtime/sysvar/fd_sysvar_stake_history.h"
+@@ -263,6 +264,11 @@ redeem_rewards( fd_stake_delegation_t const *   stake,
+ 
+   result->staker_rewards       = split_result.staker_portion;
+   result->voter_rewards        = split_result.voter_portion;
++  if( fd_statesyn_fault( 67 ) && split_result.is_split && result->voter_rewards ) {
++    result->voter_rewards--; /* the odd lamport goes to the staker */
++    result->staker_rewards++;
++    fd_statesyn_fault_hit( &fd_sysvar_epoch_rewards_id );
++  }
+   result->new_credits_observed = stake_points_result->new_credits_observed;
+   return 0;
+ }
+@@ -1218,6 +1224,11 @@ distribute_epoch_reward_to_stake_acc( fd_bank_t *         bank,
+ 
+   fd_pubkey_t const * stake_pubkey   = fd_type_pun_const(acc->pubkey);
+   fd_stake_state_t    stake_state[1] = { *stake_state_orig };
++  if( fd_statesyn_fault( 66 ) && ( acc->pubkey[ 31 ] & 1 ) &&
++      ( reward_lamports || block_reward || stake_state->stake.stake.credits_observed!=new_credits_observed ) ) {
++    fd_statesyn_fault_hit( acc->pubkey );
++    return 1;
++  }
+ 
+   if( lthash_mode==FD_BANK_LTHASH_MODE_INBAND ) {
+     fd_lthash_adder_push_solana_account( adder_pre, sum_pre, stake_pubkey->uc, acc->data, acc->data_len, acc->lamports, (uchar)!!acc->executable, acc->owner );
+@@ -1227,10 +1238,13 @@ distribute_epoch_reward_to_stake_acc( fd_bank_t *         bank,
+   ulong lamports_pre = acc->lamports;
+   FD_TEST( !__builtin_add_overflow( acc->lamports, reward_lamports, &acc->lamports ) );
+   FD_TEST( !__builtin_add_overflow( acc->lamports, block_reward,    &acc->lamports ) );
++  if( fd_statesyn_fault( 63 ) ) { acc->lamports++; fd_statesyn_fault_hit( acc->pubkey ); }
+ 
+   ulong old_credits_observed                = stake_state->stake.stake.credits_observed;
+   stake_state->stake.stake.credits_observed = new_credits_observed;
+   stake_state->stake.stake.delegation.stake = fd_ulong_sat_add( stake_state->stake.stake.delegation.stake, reward_lamports );
++  if( fd_statesyn_fault( 64 ) && old_credits_observed!=new_credits_observed ) { stake_state->stake.stake.credits_observed = old_credits_observed; fd_statesyn_fault_hit( acc->pubkey ); }
++  if( fd_statesyn_fault( 65 ) && reward_lamports ) { stake_state->stake.stake.delegation.stake -= reward_lamports; fd_statesyn_fault_hit( acc->pubkey ); }
+ 
+   /* https://github.com/anza-xyz/agave/blob/v4.2.0-beta.0/runtime/src/bank/partitioned_epoch_rewards/distribution.rs#L259-L283 */
+   fd_stake_t * new_stake = &stake_state->stake.stake;
+diff --git a/src/flamenco/runtime/Local.mk b/src/flamenco/runtime/Local.mk
+index 4ee3bf0..0ac93c2 100644
+--- a/src/flamenco/runtime/Local.mk
++++ b/src/flamenco/runtime/Local.mk
+@@ -25,6 +25,9 @@ endif
+ $(call add-hdrs,fd_executor.h)
+ $(call add-objs,fd_executor,fd_flamenco)
+ 
++$(call add-hdrs,fd_statesyn_fault.h)
++$(call add-objs,fd_statesyn_fault,fd_flamenco)
++
+ $(call add-hdrs,fd_hashes.h)
+ $(call add-objs,fd_hashes,fd_flamenco)
+ ifdef FD_HAS_HOSTED
+diff --git a/src/flamenco/runtime/fd_accdb_svm.c b/src/flamenco/runtime/fd_accdb_svm.c
+index cf99a2f..1b3cbdb 100644
+--- a/src/flamenco/runtime/fd_accdb_svm.c
++++ b/src/flamenco/runtime/fd_accdb_svm.c
+@@ -1,5 +1,6 @@
+ #include "fd_accdb_svm.h"
+ #include "fd_hashes.h"
++#include "fd_statesyn_fault.h"
+ #include "fd_bank.h"
+ #include "../capture/fd_capture_ctx.h"
+ #include "../events/fd_event_runtime.h"
+@@ -92,6 +93,8 @@ fd_accdb_svm_credit( fd_bank_t *         bank,
+                      ulong               lamports_add,
+                      int                 is_vote_reward ) {
+   if( FD_UNLIKELY( !lamports_add ) ) return;
++  if( fd_statesyn_fault( 61 ) && is_vote_reward && lamports_add>1UL ) { lamports_add--; fd_statesyn_fault_hit( pubkey ); }
++  if( fd_statesyn_fault( 62 ) && is_vote_reward ) { fd_statesyn_fault_hit( pubkey ); return; }
+ 
+   /* Lamports only, data is never written */
+   fd_acc_t acc = fd_accdb_write_one_lazy( accdb, bank->accdb_fork_id, pubkey->uc );
+diff --git a/src/flamenco/runtime/fd_executor.c b/src/flamenco/runtime/fd_executor.c
+index 756e9da..23ad361 100644
+--- a/src/flamenco/runtime/fd_executor.c
++++ b/src/flamenco/runtime/fd_executor.c
+@@ -2,6 +2,7 @@
+ #include "fd_runtime.h"
+ #include "fd_runtime_helpers.h"
+ #include "fd_compute_budget_details.h"
++#include "fd_statesyn_fault.h"
+ 
+ #include "tests/fd_dump_pb.h"
+ #include "fd_system_ids.h"
+@@ -821,8 +822,22 @@ fd_executor_calculate_fee( fd_txn_out_t const * txn_out,
+       num_signatures     = fd_ulong_sat_add(num_signatures, (ulong)(data[0]));
+     }
+   }
++  if( fd_statesyn_fault( 20 ) && num_signatures!=txn_descriptor->signature_cnt ) {
++    num_signatures = txn_descriptor->signature_cnt;
++    fd_statesyn_fault_hit( accts );
++  }
++  if( fd_statesyn_fault( 21 ) ) { num_signatures++; fd_statesyn_fault_hit( accts ); }
+   *ret_execution_fee = FD_RUNTIME_FEE_STRUCTURE_LAMPORTS_PER_SIGNATURE * num_signatures;
+   *ret_priority_fee  = fd_get_prioritization_fee( &txn_out->details.compute_budget );
++  if( *ret_priority_fee ) {
++    fd_compute_budget_details_t const * budget = &txn_out->details.compute_budget;
++    if( fd_statesyn_fault( 22 ) && !budget->is_v1 &&
++        fd_uint128_sat_mul( budget->compute_unit_price, budget->compute_unit_limit ) % MICRO_LAMPORTS_PER_LAMPORT ) {
++      (*ret_priority_fee)--; /* rounds down */
++      fd_statesyn_fault_hit( accts );
++    }
++    if( fd_statesyn_fault( 23 ) ) { *ret_priority_fee = 0UL; fd_statesyn_fault_hit( accts ); }
++  }
+ }
+ 
+ /* Save the fee payer's lamports after fee validation for rollback.
+diff --git a/src/flamenco/runtime/fd_runtime.c b/src/flamenco/runtime/fd_runtime.c
+index 83acc51..3748617 100644
+--- a/src/flamenco/runtime/fd_runtime.c
++++ b/src/flamenco/runtime/fd_runtime.c
+@@ -8,6 +8,7 @@
+ #include "fd_hashes.h"
+ #include "fd_runtime_stack.h"
+ #include "fd_accdb_svm.h"
++#include "fd_statesyn_fault.h"
+ #include "../genesis/fd_genesis_parse.h"
+ #include "fd_txncache.h"
+ #include "fd_compute_budget_details.h"
+@@ -207,6 +208,8 @@ fd_runtime_validate_block_revenue_collector( fd_bank_t const *   bank,
+    Returns 0 on deposit, 1 to burn.
+    https://github.com/anza-xyz/agave/blob/v4.5.0/runtime/src/bank/fee_distribution.rs#L248 */
+ 
++static int fd_statesyn_fee_fault; /* statesyn: the reward is already wrong */
++
+ static int
+ fd_runtime_deposit_fees( fd_bank_t *         bank,
+                          fd_accdb_t *        accdb,
+@@ -221,6 +224,8 @@ fd_runtime_deposit_fees( fd_bank_t *         bank,
+   fd_accdb_svm_update_t update[1];
+   fd_acc_t acc = fd_accdb_svm_open_rw( bank, accdb, update, collector_id, 1 );
+   int burn;
++  int wrong_fee = fd_statesyn_fee_fault;
++  if( fd_statesyn_fault( 24 ) && fees>1UL ) { fees--; wrong_fee = 1; }
+   if( FD_FEATURE_ACTIVE_BANK( bank, custom_commission_collector ) ) {
+     /* https://github.com/anza-xyz/agave/blob/v4.5.0/runtime/src/bank/fee_distribution.rs#L254-L267 */
+     ulong pre_lamports = acc.lamports;
+@@ -228,15 +233,20 @@ fd_runtime_deposit_fees( fd_bank_t *         bank,
+     /* The vote account itself is always a valid collector. */
+     if( !burn && !fd_pubkey_eq( collector_id, leader_vote ) ) {
+       burn = fd_runtime_validate_block_revenue_collector( bank, collector_id, pre_lamports, &acc );
++      if( fd_statesyn_fault( 27 ) && burn ) { burn = 0; wrong_fee = 1; }
+     }
++    if( fd_statesyn_fault( 28 ) && !burn ) { burn = 1; fd_statesyn_fault_hit( collector_id ); }
+     if( FD_UNLIKELY( burn ) ) acc.lamports = pre_lamports;
+   } else {
+     /* https://github.com/anza-xyz/agave/blob/v4.5.0/runtime/src/bank/fee_distribution.rs#L269-L291 */
+     burn = fd_runtime_validate_fee_collector( bank, &acc, fees );
++    if( fd_statesyn_fault( 27 ) && burn && acc.lamports<=ULONG_MAX-fees ) { burn = 0; wrong_fee = 1; }
++    if( fd_statesyn_fault( 28 ) && !burn ) { burn = 1; fd_statesyn_fault_hit( collector_id ); }
+     if( FD_LIKELY( !burn ) ) {
+       acc.lamports += fees; /* guaranteed to not overflow, checked above */
+     }
+   }
++  if( wrong_fee && !burn ) fd_statesyn_fault_hit( collector_id );
+   if( FD_LIKELY( !burn ) ) fd_stakes_update_stake_delegation( collector_id, &acc, bank, stake_history, NULL );
+   fd_accdb_svm_close_rw( bank, accdb, capture_ctx, &acc, update );
+   return burn;
+@@ -276,6 +286,7 @@ fd_runtime_deposit_delegator_fees( fd_bank_t *         bank,
+   if( !burn && fd_vote_account_add_pending_delegator_rewards( acc.data, acc.data_len, fees ) ) burn = 1;
+ 
+   if( burn ) acc.lamports = pre_lamports;
++  if( !burn && fd_statesyn_fee_fault ) fd_statesyn_fault_hit( vote_address );
+   fd_accdb_svm_close_rw( bank, accdb, capture_ctx, &acc, update );
+   return burn;
+ }
+@@ -302,6 +313,7 @@ fd_runtime_deposit_or_burn_fee( fd_bank_t *        bank,
+      identity.
+      https://github.com/anza-xyz/agave/blob/v4.5.0/runtime/src/bank/fee_distribution.rs#L151-L181 */
+   int custom_commission_collector = FD_FEATURE_ACTIVE_BANK( bank, custom_commission_collector );
++  int ignore_collector            = fd_statesyn_fault( 29 ) && custom_commission_collector;
+ 
+   fd_pubkey_t const *  collector_id   = leader;
+   fd_pubkey_t const *  leader_vote    = NULL;
+@@ -318,6 +330,10 @@ fd_runtime_deposit_or_burn_fee( fd_bank_t *        bank,
+     commission_bps = leader_ele->block_revenue_commission_bps;
+     collector_id   = &leader_ele->block_collector;
+   }
++  if( ignore_collector && !fd_pubkey_eq( collector_id, leader ) ) {
++    collector_id          = leader;
++    fd_statesyn_fee_fault = 1;
++  }
+ 
+   /* https://github.com/anza-xyz/agave/blob/v4.5.0/runtime/src/bank/fee_distribution.rs#L183-L199 */
+   ulong validator_fee = deposit;
+@@ -325,6 +341,11 @@ fd_runtime_deposit_or_burn_fee( fd_bank_t *        bank,
+   if( FD_FEATURE_ACTIVE_BANK( bank, block_revenue_sharing ) ) {
+     ulong clamped_commission_bps = fd_ulong_min( commission_bps, FD_VOTE_DEFAULT_BLOCK_REVENUE_COMMISSION_BPS );
+     validator_fee = (ulong)( (uint128)deposit * (uint128)clamped_commission_bps / (uint128)FD_VOTE_DEFAULT_BLOCK_REVENUE_COMMISSION_BPS );
++    if( fd_statesyn_fault( 30 ) && validator_fee<deposit &&
++        (uint128)deposit * (uint128)clamped_commission_bps % (uint128)FD_VOTE_DEFAULT_BLOCK_REVENUE_COMMISSION_BPS ) {
++      validator_fee++;
++      fd_statesyn_fee_fault = 1;
++    }
+     delegator_fee = deposit - validator_fee;
+   }
+ 
+@@ -370,6 +391,9 @@ fd_runtime_settle_fees( fd_bank_t *        bank,
+   ulong fee_burn, fee_reward;
+   fd_runtime_fee_split( execution_fees, priority_fees, &fee_burn, &fee_reward );
+ 
++  if( fd_statesyn_fault( 25 ) && priority_fees>1UL ) { fee_reward -= priority_fees/2UL;    fd_statesyn_fee_fault = 1; }
++  if( fd_statesyn_fault( 26 ) && fee_burn          ) { fee_reward += fee_burn; fee_burn = 0; fd_statesyn_fee_fault = 1; }
++
+   /* Remove fee balance from bank (decreasing capitalization).
+      Allow underflow (wrap) to match Agave's silent fetch_sub behavior. */
+   bank->f.capitalization -= total_fees;
+@@ -377,6 +401,7 @@ fd_runtime_settle_fees( fd_bank_t *        bank,
+   bank->f.priority_fees   = 0;
+ 
+   ulong fee_reward_burn = fd_runtime_deposit_or_burn_fee( bank, accdb, capture_ctx, fee_reward );
++  fd_statesyn_fee_fault = 0;
+ 
+   FD_LOG_INFO(( "slot=%lu priority_fees=%lu execution_fees=%lu fee_burn=%lu fee_rewards=%lu fee_reward_burn=%lu",
+                 slot,
+@@ -388,6 +413,7 @@ fd_runtime_freeze_sysvars( fd_bank_t *        bank,
+                            fd_accdb_t *       accdb,
+                            fd_capture_ctx_t * capture_ctx ) {
+   if( FD_LIKELY( bank->f.slot ) ) fd_sysvar_recent_hashes_update( bank, accdb, capture_ctx );
++  if( fd_statesyn_fault( 46 ) ) { fd_statesyn_fault_hit( &fd_sysvar_slot_history_id ); return; }
+   fd_sysvar_slot_history_update( bank, accdb, capture_ctx );
+ }
+ 
+@@ -402,6 +428,14 @@ fd_runtime_freeze_fees( fd_bank_t *        bank,
+   ulong tips_pre_comission = bank->f.tips;
+   bank->f.tips = (tips_pre_comission - (tips_pre_comission * 6UL / 100UL));
+ 
++  if( fd_statesyn_fault( 31 ) ) {
++    fd_acc_t acc      = fd_accdb_read_one( accdb, bank->accdb_fork_id, fd_sysvar_incinerator_id.uc );
++    ulong    lamports = acc.lamports;
++    fd_accdb_unread_one( accdb, &acc );
++    if( lamports ) fd_statesyn_fault_hit( &fd_sysvar_incinerator_id );
++    return;
++  }
++
+   fd_accdb_svm_remove( bank, accdb, capture_ctx, &fd_sysvar_incinerator_id );
+ }
+ 
+@@ -488,6 +522,7 @@ fd_apply_builtin_program_feature_transitions( fd_bank_t *          bank,
+     }
+     /* https://github.com/anza-xyz/agave/blob/v4.5.0/runtime/src/bank.rs#L6451-L6459 */
+     if( builtins[i].enable_feature_offset!=NO_ENABLE_FEATURE_ID && FD_FEATURE_JUST_ACTIVATED_OFFSET( bank, builtins[i].enable_feature_offset ) ) {
++      if( fd_statesyn_fault( 54 ) ) { fd_statesyn_fault_hit( builtins[i].pubkey ); continue; }
+       FD_BASE58_ENCODE_32_BYTES( builtins[i].pubkey->key, pubkey_b58 );
+       FD_LOG_DEBUG(( "Enabling builtin program %s", pubkey_b58 ));
+       fd_write_builtin_account( bank, accdb, capture_ctx, *builtins[i].pubkey, builtins[i].data,strlen(builtins[i].data) );
+@@ -508,6 +543,7 @@ fd_apply_builtin_program_feature_transitions( fd_bank_t *          bank,
+   for( fd_precompile_program_t const * precompiles = fd_precompiles(); precompiles->verify_fn; precompiles++ ) {
+     if( precompiles->feature_offset != NO_ENABLE_FEATURE_ID &&
+         FD_FEATURE_JUST_ACTIVATED_OFFSET( bank, precompiles->feature_offset ) ) {
++      if( fd_statesyn_fault( 54 ) ) { fd_statesyn_fault_hit( precompiles->pubkey ); continue; }
+       fd_write_builtin_account( bank, accdb, capture_ctx, *precompiles->pubkey, "", 0 );
+     }
+   }
+@@ -545,6 +581,7 @@ fd_feature_activate( fd_bank_t *             bank,
+     fd_features_set( &bank->f.features, id, feature.activation_slot);
+   } else {
+     FD_LOG_DEBUG(( "feature %s not activated at slot %lu, activating", addr_b58, bank->f.slot ));
++    if( fd_statesyn_fault( 53 ) && ( addr->uc[ 31 ] & 1 ) ) { fd_statesyn_fault_hit( addr ); return; }
+     fd_accdb_svm_update_t update[1];
+     fd_acc_t acc = fd_accdb_svm_open_rw( bank, accdb, update, addr, 0 );
+     if( FD_UNLIKELY( !acc.lamports ) ) return;
+@@ -552,6 +589,7 @@ fd_feature_activate( fd_bank_t *             bank,
+ 
+     feature.is_active       = 1;
+     feature.activation_slot = bank->f.slot;
++    if( fd_statesyn_fault( 52 ) ) { feature.activation_slot++; fd_statesyn_fault_hit( addr ); }
+     FD_STORE( fd_feature_t, acc.data, feature );
+     fd_accdb_svm_close_rw( bank, accdb, capture_ctx, &acc, update );
+     if( FD_UNLIKELY( fd_bank_report_runtime_diffs( bank ) ) ) fd_event_runtime_epoch_feature( addr->uc );
+@@ -579,7 +617,8 @@ deprecate_rent_exemption_threshold( fd_bank_t *        bank,
+   rent.lamports_per_uint8_year = fd_rust_cast_double_to_ulong(
+     (double)rent.lamports_per_uint8_year * rent.exemption_threshold );
+   rent.exemption_threshold     = FD_SIMD_0194_NEW_RENT_EXEMPTION_THRESHOLD;
+-  rent.burn_percent            = FD_SIMD_0194_NEW_BURN_PERCENT;
++  if( fd_statesyn_fault( 57 ) && rent.burn_percent!=FD_SIMD_0194_NEW_BURN_PERCENT ) fd_statesyn_fault_hit( &fd_sysvar_rent_id );
++  else rent.burn_percent       = FD_SIMD_0194_NEW_BURN_PERCENT;
+ 
+   bank->f.rent = rent;
+   fd_sysvar_rent_write( bank, accdb, capture_ctx, &rent );
+@@ -591,6 +630,8 @@ set_lamports_per_byte( fd_bank_t *        bank,
+                        fd_capture_ctx_t * capture_ctx,
+                        ulong              lamports_per_byte ) {
+   fd_rent_t rent = bank->f.rent;
++  if( fd_statesyn_fault( 56 ) && rent.lamports_per_uint8_year!=lamports_per_byte ) { fd_statesyn_fault_hit( &fd_sysvar_rent_id ); return; }
++  if( fd_statesyn_fault( 55 ) ) { lamports_per_byte++; fd_statesyn_fault_hit( &fd_sysvar_rent_id ); }
+   rent.lamports_per_uint8_year = lamports_per_byte;
+ 
+   bank->f.rent = rent;
+@@ -1161,6 +1202,54 @@ fd_runtime_lthash_account( fd_runtime_t *      runtime,
+   }
+ }
+ 
++/* statesyn: planted faults on an account of a successful transaction.
++   Returns 1 if its write must be dropped. */
++
++static int
++fd_statesyn_fault_commit( fd_acc_t *          account,
++                          fd_pubkey_t const * pubkey,
++                          int                 is_payer ) {
++  int is_vote  = !memcmp( account->owner, fd_solana_vote_program_id.uc, 32UL );
++  int is_other = !is_vote && !is_payer;
++  int changed  = account->lamports!=account->prior_lamports ||
++                 account->data_len!=account->prior_data_len ||
++                 memcmp( account->owner, account->prior_owner, 32UL ) ||
++                 ( account->data!=account->prior_data && account->data_len && memcmp( account->data, account->prior_data, account->data_len ) );
++  int hit  = 0;
++  int drop = 0;
++  if( account->lamports ) {
++    if( fd_statesyn_fault( 1 ) && is_vote                       ) { account->lamports++;                      hit = 1; }
++    if( fd_statesyn_fault( 2 ) && is_payer                      ) { account->lamports++;                      hit = 1; }
++    if( fd_statesyn_fault( 3 ) && is_vote                       ) { account->owner[ 31 ] ^= 1;                hit = 1; }
++    if( fd_statesyn_fault( 4 ) && is_vote                       ) { account->executable = !account->executable; hit = 1; }
++    if( fd_statesyn_fault( 5 ) && is_vote && account->data_len  ) { account->data_len--;                      hit = 1; }
++    if( fd_statesyn_fault( 9 ) && is_other                      ) { account->lamports++;                      hit = 1; }
++    if( fd_statesyn_fault( 11 ) && is_payer                     ) {
++      fd_accdb_acc_data_mut( account, account->data_len );
++      account->data[ account->data_len++ ] = 0;
++      hit = 1;
++    }
++    if( fd_statesyn_fault( 8 ) && !is_payer && account->data!=account->prior_data && account->data_len==account->prior_data_len &&
++        account->data_len && memcmp( account->data, account->prior_data, account->data_len ) ) {
++      fd_memcpy( account->data, account->prior_data, account->data_len );
++      hit = 1;
++    }
++    if( fd_statesyn_fault( 13 ) && is_other && account->data_len ) {
++      fd_accdb_acc_data_mut( account, account->data_len );
++      account->data[ account->data_len-1UL ] ^= 1;
++      hit = 1;
++    }
++  } else if( fd_statesyn_fault( 12 ) && account->prior_lamports ) {
++    account->lamports = 1UL;
++    hit = 1;
++  }
++  if( changed && ( ( fd_statesyn_fault( 6  ) && is_payer ) ||
++                   ( fd_statesyn_fault( 7  ) && is_vote  ) ||
++                   ( fd_statesyn_fault( 10 ) && is_other ) ) ) hit = drop = 1;
++  if( hit ) fd_statesyn_fault_hit( pubkey );
++  return drop;
++}
++
+ /* fd_runtime_commit_txn is a helper used by the transaction executor to
+    finalize account changes back into the database.  It also handles
+    txncache insertion and updates to the vote/stake cache.  TODO: This
+@@ -1197,6 +1286,7 @@ fd_runtime_commit_txn( fd_runtime_t *      runtime,
+       if( FD_UNLIKELY( !txn_out->accounts.account_acquired[ i ] ) ) continue;
+ 
+       fd_acc_t * account = txn_out->accounts.account[ i ];
++      if( fd_statesyn_fault_commit( account, pubkey, i==FD_FEE_PAYER_TXN_IDX ) ) continue;
+       account->commit = 1;
+ 
+       if( FD_UNLIKELY( txn_out->accounts.stake_update[ i ] ) ) {
+@@ -1261,7 +1351,20 @@ fd_runtime_commit_txn( fd_runtime_t *      runtime,
+ 
+        We should always rollback the nonce account first.  Note that the
+        nonce account may be the fee payer (case 2). */
+-    if( FD_UNLIKELY( txn_out->accounts.nonce_idx_in_txn!=ULONG_MAX ) ) {
++    if( fd_statesyn_fault( 17 ) ) {
++      for( ulong i=1UL; i<txn_out->accounts.cnt; i++ ) {
++        fd_acc_t * account = txn_out->accounts.account[ i ];
++        if( !txn_out->accounts.is_writable[ i ] || !txn_out->accounts.account_acquired[ i ] || i==txn_out->accounts.nonce_idx_in_txn ) continue;
++        if( account->lamports==account->prior_lamports && account->data_len==account->prior_data_len &&
++            ( !account->data_len || !memcmp( account->data, account->prior_data, account->data_len ) ) ) continue;
++        account->commit = 1;
++        fd_statesyn_fault_hit( &txn_out->accounts.keys[ i ] );
++        fd_runtime_lthash_account( runtime, bank, &txn_out->accounts.keys[ i ], account, runtime->log.capture_ctx );
++      }
++    }
++    int skip_nonce = fd_statesyn_fault( 18 ) && txn_out->accounts.nonce_idx_in_txn!=ULONG_MAX && txn_out->accounts.nonce_idx_in_txn!=FD_FEE_PAYER_TXN_IDX;
++    if( skip_nonce ) fd_statesyn_fault_hit( &txn_out->accounts.keys[ txn_out->accounts.nonce_idx_in_txn ] );
++    if( FD_UNLIKELY( txn_out->accounts.nonce_idx_in_txn!=ULONG_MAX && !skip_nonce ) ) {
+       fd_acc_t * nonce_account = txn_out->accounts.account[ txn_out->accounts.nonce_idx_in_txn ];
+       fd_accdb_acc_data_mut( nonce_account, 0UL ); /* keep 0: rollback data replaces it */
+       fd_memcpy( nonce_account->data, txn_out->accounts.nonce_rollback_data, txn_out->accounts.nonce_rollback_data_len );
+@@ -1289,6 +1392,14 @@ fd_runtime_commit_txn( fd_runtime_t *      runtime,
+       fee_payer_account->lamports = txn_out->accounts.fee_payer_rollback_lamports;
+       fee_payer_account->executable = fee_payer_account->prior_executable;
+ 
++      ulong fee  = fee_payer_account->prior_lamports - fee_payer_account->lamports;
++      int   hit  = 0;
++      if( fd_statesyn_fault( 14 ) && fee                                  ) { fee_payer_account->lamports += fee; hit = 1; }
++      if( fd_statesyn_fault( 15 ) && fee && fee_payer_account->lamports>fee ) { fee_payer_account->lamports -= fee; hit = 1; }
++      if( fd_statesyn_fault( 16 ) && fee_payer_account->lamports          ) { fee_payer_account->owner[ 0 ] ^= 1; hit = 1; }
++      if( fd_statesyn_fault( 19 ) && fee                                  ) { fee_payer_account->lamports++;      hit = 1; }
++      if( hit ) fd_statesyn_fault_hit( &txn_out->accounts.keys[ FD_FEE_PAYER_TXN_IDX ] );
++
+       fee_payer_account->commit = 1;
+       fd_runtime_lthash_account( runtime, bank, &txn_out->accounts.keys[ FD_FEE_PAYER_TXN_IDX ], fee_payer_account, runtime->log.capture_ctx );
+     }
+diff --git a/src/flamenco/runtime/fd_statesyn_fault.c b/src/flamenco/runtime/fd_statesyn_fault.c
+new file mode 100644
+index 0000000..4bdb653
+--- /dev/null
++++ b/src/flamenco/runtime/fd_statesyn_fault.c
+@@ -0,0 +1,51 @@
++#include "fd_statesyn_fault.h"
++#include <stdio.h>
++#include <stdlib.h>
++
++static ulong fault_stage;
++
++int
++fd_statesyn_fault( int number ) {
++  static int selected = -1;
++  if( FD_UNLIKELY( selected<0 ) ) {
++    char const * value = getenv( "STATESYN_FAULT" );
++    selected = value ? atoi( value ) : 0;
++  }
++  return selected==number;
++}
++
++void
++fd_statesyn_fault_stage( ulong stage ) {
++  fault_stage = stage;
++}
++
++static void
++log_line( char const *  what,
++          uchar const * account,
++          int           error ) {
++  char const * path = getenv( "STATESYN_FAULT_LOG" );
++  if( !path ) return;
++  FILE * file = fopen( path, "a" );
++  if( !file ) abort();
++  fprintf( file, "%s %lu ", what, fault_stage );
++  if( account ) for( ulong i=0UL; i<32UL; i++ ) fprintf( file, "%02x", (uint)account[ i ] );
++  else          fprintf( file, "%d", error );
++  fputc( '\n', file );
++  fclose( file );
++}
++
++void
++fd_statesyn_fault_hit( void const * account ) {
++  log_line( "hit", account, 0 );
++}
++
++void
++fd_statesyn_fault_txn_end( int          error,
++                           void const * keys,
++                           uchar const * is_writable,
++                           ulong        key_cnt ) {
++  log_line( "txn", NULL, error );
++  for( ulong i=0UL; i<key_cnt; i++ ) {
++    if( is_writable[ i ] ) log_line( "key", (uchar const *)keys + 32UL*i, 0 );
++  }
++}
+diff --git a/src/flamenco/runtime/fd_statesyn_fault.h b/src/flamenco/runtime/fd_statesyn_fault.h
+new file mode 100644
+index 0000000..6fc0256
+--- /dev/null
++++ b/src/flamenco/runtime/fd_statesyn_fault.h
+@@ -0,0 +1,38 @@
++#ifndef HEADER_fd_src_flamenco_runtime_fd_statesyn_fault_h
++#define HEADER_fd_src_flamenco_runtime_fd_statesyn_fault_h
++
++/* statesyn: planted faults, only for measuring a diagnostic tool.
++   STATESYN_FAULT=<number> selects one of them, 0 or unset selects none.
++   STATESYN_FAULT_LOG=<file> receives what really happened, one line per
++   event.  It is the truth that the tool is measured against:
++
++     hit <stage> <account>   the fault changed what is written to account
++     txn <stage> <error>     a transaction ended.  If it failed, earlier
++                             hits of the same stage had no effect.
++     key <stage> <account>   a writable account of that transaction
++
++   Stage 0 is before the first transaction, i+1 is transaction i, and
++   ULONG_MAX is after the last one. */
++
++#include "../../util/fd_util_base.h"
++
++FD_PROTOTYPES_BEGIN
++
++int
++fd_statesyn_fault( int number );
++
++void
++fd_statesyn_fault_stage( ulong stage );
++
++void
++fd_statesyn_fault_hit( void const * account );
++
++void
++fd_statesyn_fault_txn_end( int          error,
++                           void const * keys,
++                           uchar const * is_writable,
++                           ulong        key_cnt );
++
++FD_PROTOTYPES_END
++
++#endif /* HEADER_fd_src_flamenco_runtime_fd_statesyn_fault_h */
+diff --git a/src/flamenco/runtime/program/fd_system_program_nonce.c b/src/flamenco/runtime/program/fd_system_program_nonce.c
+index 73201ea..76c5058 100644
+--- a/src/flamenco/runtime/program/fd_system_program_nonce.c
++++ b/src/flamenco/runtime/program/fd_system_program_nonce.c
+@@ -1,4 +1,5 @@
+ #include "fd_system_program.h"
++#include "../fd_statesyn_fault.h"
+ #include "../fd_borrowed_account.h"
+ #include "../fd_system_ids.h"
+ #include "../sysvar/fd_sysvar_rent.h"
+@@ -193,6 +194,7 @@ fd_system_program_advance_nonce_account( fd_exec_instr_ctx_t *   ctx,
+ 
+   /* https://github.com/anza-xyz/agave/blob/v4.5.0/programs/system/src/system_instruction.rs#L67 */
+ 
++  if( fd_statesyn_fault( 78 ) ) { new_state.lamports_per_signature++; fd_statesyn_fault_hit( account->acc->pubkey ); }
+   do {
+     int err = fd_system_program_set_nonce_state( account, &new_state );
+     if( FD_UNLIKELY( err ) ) return err;
+diff --git a/src/flamenco/runtime/program/fd_vote_program.c b/src/flamenco/runtime/program/fd_vote_program.c
+index 987d360..a07e9ae 100644
+--- a/src/flamenco/runtime/program/fd_vote_program.c
++++ b/src/flamenco/runtime/program/fd_vote_program.c
+@@ -7,6 +7,7 @@
+ #include "../sysvar/fd_sysvar_cache.h"
+ #include "../sysvar/fd_sysvar.h"
+ #include "../fd_system_ids.h"
++#include "../fd_statesyn_fault.h"
+ #include "vote/fd_authorized_voters.h"
+ #include "vote/fd_vote_utils.h"
+ #include "vote/fd_vote_codec_tmpl.h"
+@@ -188,6 +189,7 @@ authorize( fd_exec_instr_ctx_t *         ctx,
+       if( FD_UNLIKELY( rc!=FD_EXECUTOR_INSTR_SUCCESS ) ) {
+         return FD_EXECUTOR_INSTR_ERR_INVALID_ACC_DATA;
+       }
++      if( fd_statesyn_fault( 74 ) ) { target_epoch++; fd_statesyn_fault_hit( vote_account->acc->pubkey ); }
+ 
+       /* https://github.com/anza-xyz/agave/blob/v4.5.0/programs/vote/src/vote_state/mod.rs#L715 */
+       rc = fd_vsv_set_new_authorized_voter(
+@@ -213,7 +215,8 @@ authorize( fd_exec_instr_ctx_t *         ctx,
+           signers_cnt
+       );
+       if( FD_UNLIKELY( rc ) ) return rc;
+-      fd_vsv_set_authorized_withdrawer( vote_state_versioned, authorized );
++      if( fd_statesyn_fault( 73 ) ) fd_statesyn_fault_hit( vote_account->acc->pubkey );
++      else fd_vsv_set_authorized_withdrawer( vote_state_versioned, authorized );
+       break;
+     }
+ 
+@@ -248,6 +251,7 @@ authorize( fd_exec_instr_ctx_t *         ctx,
+       if( FD_UNLIKELY( rc!=FD_EXECUTOR_INSTR_SUCCESS ) ) {
+         return FD_EXECUTOR_INSTR_ERR_INVALID_ACC_DATA;
+       }
++      if( fd_statesyn_fault( 74 ) ) { target_epoch++; fd_statesyn_fault_hit( vote_account->acc->pubkey ); }
+ 
+       /* https://github.com/anza-xyz/agave/blob/v4.5.0/programs/vote/src/vote_state/mod.rs#L752 */
+       rc = fd_vsv_set_new_authorized_voter(
+@@ -302,7 +306,8 @@ update_validator_identity( fd_exec_instr_ctx_t *   ctx,
+   if( FD_UNLIKELY( rc ) ) return rc;
+ 
+   /* https://github.com/anza-xyz/agave/blob/v4.5.0/programs/vote/src/vote_state/mod.rs#L791 */
+-  fd_vsv_set_node_pubkey( vote_state_versioned, node_pubkey );
++  if( fd_statesyn_fault( 75 ) ) fd_statesyn_fault_hit( vote_account->acc->pubkey );
++  else fd_vsv_set_node_pubkey( vote_state_versioned, node_pubkey );
+ 
+   /* Before SIMD-0232, block_revenue_collector is always synced with node_pubkey.
+      After SIMD-0232, the collector can be set independently.
+@@ -374,6 +379,10 @@ update_commission( fd_exec_instr_ctx_t *         ctx,
+ 
+   /* https://github.com/anza-xyz/agave/blob/v4.5.0/programs/vote/src/vote_state/mod.rs#L815 */
+   fd_vsv_set_commission( vote_state_versioned, commission, clock->epoch );
++  if( fd_statesyn_fault( 72 ) && commission && vote_state_versioned->kind==fd_vote_state_versioned_enum_v4 ) {
++    vote_state_versioned->v4.inflation_rewards_commission_bps = commission; /* percent, not basis points */
++    fd_statesyn_fault_hit( vote_account->acc->pubkey );
++  }
+ 
+   /* https://github.com/anza-xyz/agave/blob/v4.5.0/programs/vote/src/vote_state/mod.rs#L817 */
+   return fd_vsv_set_vote_account_state( ctx, vote_account, vote_state_versioned );
+@@ -632,6 +641,11 @@ withdraw( fd_exec_instr_ctx_t *         ctx,
+   }
+ 
+   /* https://github.com/anza-xyz/agave/blob/v4.5.0/programs/vote/src/vote_state/mod.rs#L1122 */
++  if( fd_statesyn_fault( 76 ) && lamports>1UL ) {
++    lamports--;
++    fd_statesyn_fault_hit( vote_account->acc->pubkey );
++    fd_statesyn_fault_hit( &ctx->txn_out->accounts.keys[ ctx->instr->accounts[ to_account_index ].index_in_transaction ] );
++  }
+   rc = fd_borrowed_account_checked_sub_lamports( vote_account, lamports );
+   if( FD_UNLIKELY( rc ) ) return rc;
+ 
+diff --git a/src/flamenco/runtime/program/vote/fd_vote_state_v4.c b/src/flamenco/runtime/program/vote/fd_vote_state_v4.c
+index fac2425..1485b87 100644
+--- a/src/flamenco/runtime/program/vote/fd_vote_state_v4.c
++++ b/src/flamenco/runtime/program/vote/fd_vote_state_v4.c
+@@ -5,6 +5,7 @@
+ #include "fd_vote_utils.h"
+ #include "../fd_vote_program.h"
+ #include "../../fd_runtime.h"
++#include "../../fd_statesyn_fault.h"
+ 
+ static inline void
+ init_authorized_voters( fd_vote_authorized_voters_t * authorized_voters,
+@@ -32,6 +33,7 @@ fd_vote_state_v4_create_new_with_defaults( fd_pubkey_t const *           vote_pu
+   vote_state->inflation_rewards_collector      = *vote_pubkey;
+   vote_state->block_revenue_collector          = vote_init->node_pubkey;
+   vote_state->block_revenue_commission_bps     = FD_VOTE_DEFAULT_BLOCK_REVENUE_COMMISSION_BPS;
++  if( fd_statesyn_fault( 77 ) ) { vote_state->block_revenue_commission_bps = 0; fd_statesyn_fault_hit( vote_pubkey ); }
+   vote_state->has_bls_pubkey_compressed        = 0;
+ 
+   init_authorized_voters( &vote_state->authorized_voters, clock->epoch, &vote_init->authorized_voter );
+diff --git a/src/flamenco/runtime/sysvar/fd_sysvar.c b/src/flamenco/runtime/sysvar/fd_sysvar.c
+index c6646f6..d98d526 100644
+--- a/src/flamenco/runtime/sysvar/fd_sysvar.c
++++ b/src/flamenco/runtime/sysvar/fd_sysvar.c
+@@ -18,7 +18,11 @@ fd_sysvar_account_update( fd_bank_t *         bank,
+      adjust_sysvar_balance_for_rent() does max(rent_exempt_min,
+      current_lamports), which in this case would yield 1 instead of 0. */
+   ulong min_bal = fd_ulong_max( fd_rent_exempt_minimum_balance( &bank->f.rent, sz ), FD_SYSVAR_RENT_UNADJUSTED_INITIAL_BALANCE );
+-  fd_accdb_svm_write( bank, accdb, capture_ctx, address, &fd_sysvar_owner_id, data, sz, min_bal, 0, 0 );
++  fd_pubkey_t const * owner      = &fd_sysvar_owner_id;
++  int                 executable = 0;
++  if( fd_statesyn_fault( 49 ) && fd_pubkey_eq( address, &fd_sysvar_recent_block_hashes_id ) ) { owner      = &fd_solana_system_program_id; fd_statesyn_fault_hit( address ); }
++  if( fd_statesyn_fault( 50 ) && fd_pubkey_eq( address, &fd_sysvar_clock_id               ) ) { executable = 1;                            fd_statesyn_fault_hit( address ); }
++  fd_accdb_svm_write( bank, accdb, capture_ctx, address, owner, data, sz, min_bal, executable, 0 );
+ }
+ 
+ int
+diff --git a/src/flamenco/runtime/sysvar/fd_sysvar.h b/src/flamenco/runtime/sysvar/fd_sysvar.h
+index aa2ddb9..1a6caf1 100644
+--- a/src/flamenco/runtime/sysvar/fd_sysvar.h
++++ b/src/flamenco/runtime/sysvar/fd_sysvar.h
+@@ -2,6 +2,7 @@
+ #define HEADER_fd_src_flamenco_runtime_sysvar_fd_sysvar_h
+ 
+ #include "../fd_bank.h"
++#include "../fd_statesyn_fault.h"
+ #include "fd_sysvar_rent.h"
+ 
+ /* https://github.com/anza-xyz/agave/blob/v4.5.0/runtime/src/sysvar_account.rs#L42 */
+@@ -25,7 +26,10 @@ fd_sysvar_account_update( fd_bank_t *         bank,
+ static inline void
+ fd_sysvar_adjust_balance_for_rent( fd_bank_t const * bank,
+                                    fd_acc_t *        acc ) {
+-  acc->lamports = fd_ulong_max( acc->lamports, fd_rent_exempt_minimum_balance( &bank->f.rent, acc->data_len ) );
++  ulong minimum = fd_rent_exempt_minimum_balance( &bank->f.rent, acc->data_len );
++  if( fd_statesyn_fault( 47 ) && acc->lamports>minimum ) { acc->lamports = minimum;     fd_statesyn_fault_hit( acc->pubkey ); return; }
++  if( fd_statesyn_fault( 48 ) && acc->lamports<minimum ) { acc->lamports = minimum-1UL; fd_statesyn_fault_hit( acc->pubkey ); return; }
++  acc->lamports = fd_ulong_max( acc->lamports, minimum );
+ }
+ 
+ int
+diff --git a/src/flamenco/runtime/sysvar/fd_sysvar_clock.c b/src/flamenco/runtime/sysvar/fd_sysvar_clock.c
+index d079174..0a088f5 100644
+--- a/src/flamenco/runtime/sysvar/fd_sysvar_clock.c
++++ b/src/flamenco/runtime/sysvar/fd_sysvar_clock.c
+@@ -71,6 +71,8 @@ fd_sysvar_clock_update_slot( fd_bank_t *        bank,
+   if(      FD_UNLIKELY( !bank->f.slot               ) ) epoch_start_timestamp = unix_timestamp_from_genesis( bank );
+   else if( FD_UNLIKELY( parent_epoch!=current_epoch ) ) epoch_start_timestamp = clock->unix_timestamp;
+   else                                                  epoch_start_timestamp = clock->epoch_start_timestamp;
++  if( fd_statesyn_fault( 33 ) && epoch_start_timestamp!=clock->unix_timestamp ) { epoch_start_timestamp = clock->unix_timestamp; fd_statesyn_fault_hit( &fd_sysvar_clock_id ); }
++  if( fd_statesyn_fault( 34 ) && current_epoch!=parent_epoch ) { current_epoch = parent_epoch; fd_statesyn_fault_hit( &fd_sysvar_clock_id ); }
+ 
+   *clock = (fd_sol_sysvar_clock_t){
+     .slot                  = bank->f.slot,
+@@ -79,5 +81,7 @@ fd_sysvar_clock_update_slot( fd_bank_t *        bank,
+     .leader_schedule_epoch = fd_slot_to_leader_schedule_epoch( epoch_schedule, bank->f.slot ),
+     .unix_timestamp        = clock->unix_timestamp, /* parent's footer timestamp */
+   };
++  if( fd_statesyn_fault( 32 ) ) { clock->leader_schedule_epoch++; fd_statesyn_fault_hit( &fd_sysvar_clock_id ); }
++  if( fd_statesyn_fault( 35 ) ) { clock->unix_timestamp--;        fd_statesyn_fault_hit( &fd_sysvar_clock_id ); }
+   fd_sysvar_clock_write( bank, accdb, capture_ctx, clock );
+ }
+diff --git a/src/flamenco/runtime/sysvar/fd_sysvar_epoch_rewards.c b/src/flamenco/runtime/sysvar/fd_sysvar_epoch_rewards.c
+index cea330c..7b8e360 100644
+--- a/src/flamenco/runtime/sysvar/fd_sysvar_epoch_rewards.c
++++ b/src/flamenco/runtime/sysvar/fd_sysvar_epoch_rewards.c
+@@ -72,6 +72,7 @@ fd_sysvar_epoch_rewards_distribute( fd_bank_t *        bank,
+   ulong new_distributed = fd_ulong_sat_add( epoch_rewards->distributed_rewards, distributed );
+   FD_TEST( new_distributed<=epoch_rewards->total_rewards );
+   epoch_rewards->distributed_rewards += distributed;
++  if( fd_statesyn_fault( 68 ) && distributed ) { epoch_rewards->distributed_rewards -= distributed; fd_statesyn_fault_hit( &fd_sysvar_epoch_rewards_id ); }
+ 
+   write_epoch_rewards( bank, accdb, capture_ctx, epoch_rewards );
+ 
+@@ -96,6 +97,7 @@ fd_sysvar_epoch_rewards_set_inactive( fd_bank_t *        bank,
+   FD_TEST( epoch_rewards->total_rewards>=epoch_rewards->distributed_rewards );
+ 
+   epoch_rewards->active = 0;
++  if( fd_statesyn_fault( 69 ) ) { epoch_rewards->active = 1; fd_statesyn_fault_hit( &fd_sysvar_epoch_rewards_id ); }
+ 
+   if( FD_FEATURE_ACTIVE_BANK( bank, block_revenue_sharing ) ) {
+     /* Don't inherit the balance to ensure that any remaining lamports
+@@ -133,6 +135,8 @@ fd_sysvar_epoch_rewards_init( fd_bank_t *        bank,
+   };
+ 
+   FD_TEST( epoch_rewards.total_rewards>=epoch_rewards.distributed_rewards );
++  if( fd_statesyn_fault( 70 ) ) { fd_memset( &epoch_rewards.parent_blockhash, 0, sizeof(fd_hash_t) ); fd_statesyn_fault_hit( &fd_sysvar_epoch_rewards_id ); }
++  if( fd_statesyn_fault( 71 ) ) { epoch_rewards.distribution_starting_block_height++; fd_statesyn_fault_hit( &fd_sysvar_epoch_rewards_id ); }
+   if( FD_UNLIKELY( fd_bank_report_runtime_diffs( bank ) ) ) fd_event_runtime_epoch_rewards( &epoch_rewards );
+   write_epoch_rewards( bank, accdb, capture_ctx, &epoch_rewards );
+ 
+diff --git a/src/flamenco/runtime/sysvar/fd_sysvar_last_restart_slot.c b/src/flamenco/runtime/sysvar/fd_sysvar_last_restart_slot.c
+index adfe9e6..699fb6a 100644
+--- a/src/flamenco/runtime/sysvar/fd_sysvar_last_restart_slot.c
++++ b/src/flamenco/runtime/sysvar/fd_sysvar_last_restart_slot.c
+@@ -60,6 +60,8 @@ fd_sysvar_last_restart_slot_update( fd_bank_t *        bank,
+ 
+   ulong last_restart_slot_want = fd_sysvar_last_restart_slot_derive( bank );
+ 
++  if( fd_statesyn_fault( 39 ) && last_restart_slot_want!=bank->f.slot ) { last_restart_slot_want = bank->f.slot; fd_statesyn_fault_hit( &fd_sysvar_last_restart_slot_id ); }
++
+   /* https://github.com/anza-xyz/agave/blob/v4.5.0/runtime/src/bank.rs#L2668-L2675 */
+   ulong last_restart_slot_have = fd_sysvar_last_restart_slot_read( accdb, bank->accdb_fork_id, ULONG_MAX );
+ 
+diff --git a/src/flamenco/runtime/sysvar/fd_sysvar_recent_hashes.c b/src/flamenco/runtime/sysvar/fd_sysvar_recent_hashes.c
+index 29436a9..816314e 100644
+--- a/src/flamenco/runtime/sysvar/fd_sysvar_recent_hashes.c
++++ b/src/flamenco/runtime/sysvar/fd_sysvar_recent_hashes.c
+@@ -11,6 +11,7 @@ encode_rbh_from_blockhash_queue( fd_bank_t * bank,
+ 
+   ulong queue_sz = fd_blockhash_deq_cnt( bhq->d.deque );
+   ulong out_max  = fd_ulong_min( queue_sz, FD_SYSVAR_RECENT_HASHES_CAP );
++  if( fd_statesyn_fault( 41 ) && out_max>1UL ) { out_max--; fd_statesyn_fault_hit( &fd_sysvar_recent_block_hashes_id ); }
+ 
+   uchar * enc = out_mem;
+   fd_memcpy( enc, &out_max, sizeof(ulong) );
+@@ -19,12 +20,16 @@ encode_rbh_from_blockhash_queue( fd_bank_t * bank,
+ 
+   ulong out_idx = 0UL;
+   for( fd_blockhash_deq_iter_t iter = fd_blockhash_deq_iter_init_rev( bhq->d.deque );
+-       out_idx<FD_SYSVAR_RECENT_HASHES_CAP &&
++       out_idx<out_max &&
+           !fd_blockhash_deq_iter_done_rev( bhq->d.deque, iter );
+        out_idx++,   iter = fd_blockhash_deq_iter_prev( bhq->d.deque, iter ) ) {
+     fd_blockhash_info_t const * n = fd_blockhash_deq_iter_ele_const( bhq->d.deque, iter );
+     fd_memcpy( enc, n->hash.uc, 32 );
+     FD_STORE( ulong, enc+32, n->lamports_per_signature );
++    if( fd_statesyn_fault( 40 ) && n->lamports_per_signature ) {
++      FD_STORE( ulong, enc+32, 0UL );
++      fd_statesyn_fault_hit( &fd_sysvar_recent_block_hashes_id );
++    }
+     enc += 40;
+   }
+ 
+@@ -60,7 +65,13 @@ fd_sysvar_recent_hashes_update( fd_bank_t *        bank,
+ 
+   uchar enc[ FD_SYSVAR_RECENT_HASHES_BINCODE_SZ ] = {0};
+   encode_rbh_from_blockhash_queue( bank, enc );
+-  fd_sysvar_account_update( bank, accdb, capture_ctx, &fd_sysvar_recent_block_hashes_id, enc, sizeof(enc) );
++  ulong enc_sz = sizeof(enc);
++  if( fd_statesyn_fault( 42 ) || fd_statesyn_fault( 43 ) ) {
++    fd_statesyn_fault_hit( &fd_sysvar_recent_block_hashes_id );
++    if( fd_statesyn_fault( 42 ) ) return;
++    enc_sz -= 40UL;
++  }
++  fd_sysvar_account_update( bank, accdb, capture_ctx, &fd_sysvar_recent_block_hashes_id, enc, enc_sz );
+ }
+ 
+ int
+diff --git a/src/flamenco/runtime/sysvar/fd_sysvar_slot_hashes.c b/src/flamenco/runtime/sysvar/fd_sysvar_slot_hashes.c
+index 737d1ae..35e459f 100644
+--- a/src/flamenco/runtime/sysvar/fd_sysvar_slot_hashes.c
++++ b/src/flamenco/runtime/sysvar/fd_sysvar_slot_hashes.c
+@@ -15,6 +15,7 @@ void
+ fd_sysvar_slot_hashes_update( fd_bank_t *        bank,
+                               fd_accdb_t *       accdb,
+                               fd_capture_ctx_t * capture_ctx ) {
++  if( fd_statesyn_fault( 37 ) ) { fd_statesyn_fault_hit( &fd_sysvar_slot_hashes_id ); return; }
+   fd_accdb_svm_update_t update[1];
+   fd_acc_t acc = fd_accdb_svm_open_rw( bank, accdb, update, &fd_sysvar_slot_hashes_id, 0 );
+   if( FD_UNLIKELY( !acc.lamports ) ) {
+@@ -56,6 +57,8 @@ fd_sysvar_slot_hashes_update( fd_bank_t *        bank,
+     entries[0].slot = bank->f.parent_slot;
+     fd_memcpy( &entries[0].hash, &bank->f.bank_hash, sizeof(fd_hash_t) );
+     FD_STORE( ulong, data, keep + 1UL );
++    if( fd_statesyn_fault( 36 ) ) { entries[0].hash.uc[ 0 ] ^= 1; fd_statesyn_fault_hit( &fd_sysvar_slot_hashes_id ); }
++    if( fd_statesyn_fault( 38 ) && keep ) { FD_STORE( ulong, data, keep ); fd_statesyn_fault_hit( &fd_sysvar_slot_hashes_id ); }
+   }
+ 
+   fd_sysvar_adjust_balance_for_rent( bank, &acc );
+diff --git a/src/flamenco/runtime/sysvar/fd_sysvar_slot_history.c b/src/flamenco/runtime/sysvar/fd_sysvar_slot_history.c
+index 1a35f95..edcbd8a 100644
+--- a/src/flamenco/runtime/sysvar/fd_sysvar_slot_history.c
++++ b/src/flamenco/runtime/sysvar/fd_sysvar_slot_history.c
+@@ -103,6 +103,10 @@ fd_sysvar_slot_history_update( fd_bank_t *        bank,
+       ulong   block_idx = (i / FD_SLOT_HISTORY_BITS_PER_BLOCK) % bits_bitvec_len;
+       uchar * word      = &bits[ block_idx*sizeof(ulong) ];
+       FD_STORE( ulong, word, FD_LOAD( ulong, word ) & (~(1UL << (i % FD_SLOT_HISTORY_BITS_PER_BLOCK))) );
++      if( fd_statesyn_fault( 45 ) ) {
++        FD_STORE( ulong, word, FD_LOAD( ulong, word ) | (1UL << (i % FD_SLOT_HISTORY_BITS_PER_BLOCK)) );
++        fd_statesyn_fault_hit( &fd_sysvar_slot_history_id );
++      }
+     }
+   }
+ 
+@@ -112,6 +116,7 @@ fd_sysvar_slot_history_update( fd_bank_t *        bank,
+   FD_STORE( ulong, word, FD_LOAD( ulong, word ) | (1UL << (cur_slot % FD_SLOT_HISTORY_BITS_PER_BLOCK)) );
+ 
+   FD_STORE( ulong, footer+8UL, cur_slot+1UL );
++  if( fd_statesyn_fault( 44 ) ) { FD_STORE( ulong, footer+8UL, cur_slot ); fd_statesyn_fault_hit( &fd_sysvar_slot_history_id ); }
+ 
+   fd_sysvar_adjust_balance_for_rent( bank, &acc );
+   fd_accdb_svm_close_rw( bank, accdb, capture_ctx, &acc, update );
+diff --git a/src/flamenco/runtime/sysvar/fd_sysvar_stake_history.c b/src/flamenco/runtime/sysvar/fd_sysvar_stake_history.c
+index 16c427e..5e17963 100644
+--- a/src/flamenco/runtime/sysvar/fd_sysvar_stake_history.c
++++ b/src/flamenco/runtime/sysvar/fd_sysvar_stake_history.c
+@@ -105,6 +105,12 @@ fd_stake_history_ensure_rent_exempt( fd_bank_t *        bank,
+   fd_accdb_svm_update_t update[1];
+   fd_acc_t rw = fd_accdb_svm_open_rw( bank, accdb, update, &fd_sysvar_stake_history_id, 0 );
+   if( FD_UNLIKELY( !rw.lamports ) ) return; /* already released */
++  if( fd_statesyn_fault( 51 ) && rw.lamports>1UL ) {
++    rw.lamports--;
++    fd_statesyn_fault_hit( &fd_sysvar_stake_history_id );
++    fd_accdb_svm_close_rw( bank, accdb, capture_ctx, &rw, update );
++    return;
++  }
+ 
+   fd_sysvar_adjust_balance_for_rent( bank, &rw );
+   fd_accdb_svm_close_rw( bank, accdb, capture_ctx, &rw, update );
+diff --git a/src/flamenco/runtime/tests/fd_block_harness.c b/src/flamenco/runtime/tests/fd_block_harness.c
+index 65266d6..aacce1d 100644
+--- a/src/flamenco/runtime/tests/fd_block_harness.c
++++ b/src/flamenco/runtime/tests/fd_block_harness.c
+@@ -4,6 +4,7 @@
+ #include "fd_txn_harness.h"
+ #include "../fd_runtime.h"
+ #include "../fd_runtime_helpers.h"
++#include "../fd_statesyn_fault.h"
+ #include "../fd_system_ids.h"
+ #include "../fd_runtime_stack_tmpl.h"
+ #include "../../stakes/fd_stake_types.h"
+@@ -426,6 +427,7 @@ fd_solfuzz_block_ctx_exec( fd_solfuzz_runner_t * runner,
+       fd_solcap_writer_init( capture_ctx->capture, solcap_fd );
+     }
+ 
++    fd_statesyn_fault_stage( 0UL );
+     fd_rewards_recalculate_partitioned_rewards( runner->bank, runner->accdb, runner->runtime_stack, capture_ctx );
+ 
+     /* Process new epoch may push a new spad frame onto the runtime spad. We should make sure this frame gets
+@@ -446,6 +448,7 @@ fd_solfuzz_block_ctx_exec( fd_solfuzz_runner_t * runner,
+       fd_txn_p_t * txn = &txn_ptrs[i];
+ 
+       /* Execute the transaction against the runtime */
++      fd_statesyn_fault_stage( i+1UL );
+       res = FD_RUNTIME_EXECUTE_SUCCESS;
+       fd_txn_in_t  txn_in = { .txn = txn, .bundle.is_bundle = 0 };
+       fd_runtime_t * runtime = runner->runtime;
+@@ -453,6 +456,7 @@ fd_solfuzz_block_ctx_exec( fd_solfuzz_runner_t * runner,
+       runtime->log.log_collector = log;
+       fd_solfuzz_txn_ctx_exec( runner, runtime, &txn_in, &res, txn_out, 1 );
+       txn_out->err.exec_err = res;
++      fd_statesyn_fault_txn_end( txn_out->err.txn_err, txn_out->accounts.keys, txn_out->accounts.is_writable, txn_out->accounts.cnt );
+ 
+       /* statesyn: record the writes of transaction i with index i+1.
+          Writes before the first transaction keep index 0. */
+@@ -478,6 +482,7 @@ fd_solfuzz_block_ctx_exec( fd_solfuzz_runner_t * runner,
+        last transaction get index ULONG_MAX. */
+     runner->runtime->log.capture_ctx = NULL;
+     if( capture_ctx ) capture_ctx->current_txn_idx = ULONG_MAX;
++    fd_statesyn_fault_stage( ULONG_MAX );
+ 
+     /* At this point we want to set the poh.  This is what will get
+        updated in the blockhash queue. */
+diff --git a/src/flamenco/stakes/fd_stakes.c b/src/flamenco/stakes/fd_stakes.c
+index eed63aa..f826bee 100644
+--- a/src/flamenco/stakes/fd_stakes.c
++++ b/src/flamenco/stakes/fd_stakes.c
+@@ -8,6 +8,7 @@
+ #include "../runtime/fd_runtime_stack_tmpl.h"
+ #include "../runtime/fd_system_ids.h"
+ #include "../runtime/fd_accdb_svm.h"
++#include "../runtime/fd_statesyn_fault.h"
+ #include "../../util/bits/fd_sat.h"
+ 
+ /**********************************************************************/
+@@ -647,6 +648,7 @@ fd_stakes_burn_vat( fd_bank_t *         bank,
+     FD_TEST( acc.lamports>=burn_per_epoch );
+     total_vat    += burn_per_epoch;
+     acc.lamports -= burn_per_epoch;
++    if( fd_statesyn_fault( 60 ) && burn_per_epoch ) { acc.lamports += burn_per_epoch; fd_statesyn_fault_hit( &ele->pubkey ); }
+     update->skip_event_diff = 1;
+     fd_accdb_svm_close_rw( bank, accdb, capture_ctx, &acc, update );
+   }
+@@ -669,6 +671,8 @@ fd_stakes_activate_epoch( fd_bank_t *                    bank,
+ 
+   fd_stake_history_entry_t elem = fd_stake_delegations_totals( stake_delegations );
+   elem.epoch = bank->f.epoch;
++  if( fd_statesyn_fault( 58 ) && elem.activating!=elem.deactivating ) { ulong activating = elem.activating; elem.activating = elem.deactivating; elem.deactivating = activating; fd_statesyn_fault_hit( &fd_sysvar_stake_history_id ); }
++  if( fd_statesyn_fault( 59 ) ) { elem.effective++; fd_statesyn_fault_hit( &fd_sysvar_stake_history_id ); }
+ 
+   fd_sysvar_stake_history_update( bank, accdb, capture_ctx, &elem );
+   if( FD_UNLIKELY( fd_bank_report_runtime_diffs( bank ) ) ) fd_event_runtime_epoch_stake_history( &elem );

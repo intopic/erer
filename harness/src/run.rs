@@ -22,7 +22,12 @@ const LOG_ERRORS_ONLY: i32 = 5;
 const OUTPUT_BYTES: usize = 64 << 20;
 
 /// Writes `<fixture>.out` (encoded effects) for each fixture that the client
-/// accepts, and `<fixture>.solcap` for blocks.
+/// accepts, and `<fixture>.solcap` for blocks. A client with a planted fault
+/// also leaves `<fixture>.truth`, its log of what the fault did.
+///
+/// If the client stops the process, running the same command again goes on
+/// after the fixture that stopped it: `progress-<shard>` counts the fixtures
+/// that were started.
 pub fn run(
     client: &str,
     library: &str,
@@ -43,6 +48,12 @@ pub fn run(
     std::fs::create_dir_all(out)?;
     let out = Path::new(out).canonicalize()?;
     let capture = out.join(format!("current-{shard}"));
+    let progress = out.join(format!("progress-{shard}"));
+    let started = match std::fs::read_to_string(&progress) {
+        Ok(count) => count.parse()?,
+        Err(_) => 0,
+    };
+    let fault_log = std::env::var_os("STATESYN_FAULT_LOG").map(std::path::PathBuf::from);
     if set == "block" {
         // SAFETY: no other thread is running yet.
         unsafe { std::env::set_var(capture_variable, &capture) };
@@ -59,8 +70,12 @@ pub fn run(
 
         let mut output = vec![0; OUTPUT_BYTES];
         for (index, (name, path)) in fixtures(Path::new(fixture_dir))?.into_iter().enumerate() {
-            if index % shards != shard {
+            if index % shards != shard || index < started {
                 continue;
+            }
+            std::fs::write(&progress, (index + 1).to_string())?;
+            if let Some(log) = &fault_log {
+                std::fs::write(log, "")?;
             }
             if set == "block" {
                 // Firedancer keeps the file open and writes from its start.
@@ -80,6 +95,9 @@ pub fn run(
             std::fs::write(out.join(format!("{name}.out")), &output[..len as usize])?;
             if set == "block" {
                 std::fs::copy(&capture, out.join(format!("{name}.solcap")))?;
+            }
+            if let Some(log) = &fault_log {
+                std::fs::copy(log, out.join(format!("{name}.truth")))?;
             }
         }
         // Neither library is unloaded: both leave threads behind.

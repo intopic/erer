@@ -1,12 +1,14 @@
 //! Runs public fixtures through a client's test library, and compares what the
-//! two clients did.
+//! two clients did, also with faults planted in a copy of one of them.
 //!
 //! What a client did is kept in files. Nothing about a single fixture is
 //! printed when the clients disagree with each other or with the expected
 //! output: that goes to the details file only.
 
 mod check;
+mod faults;
 mod run;
+mod sides;
 
 use std::{path::Path, process::ExitCode};
 
@@ -14,6 +16,9 @@ const USAGE: &str = "\
 Usage:
   statesyn-harness run <agave|firedancer> <library.so> <set> <fixtures> <out> [<shard>/<shards>]
   statesyn-harness check <set> <fixtures> <agave out> <firedancer out> <details file>
+  statesyn-harness reach <library.so with faults> <fault list> <block fixtures> <agave out> <work>
+  statesyn-harness measure <library.so with faults> <fault list> <block fixtures> <agave out> <work>
+                           <open|holdout|all> <statesyn> <solcap-tools>
 
 Sets: block, txn, instr";
 
@@ -41,6 +46,16 @@ pub fn fixtures(dir: &Path) -> Result<Vec<(String, std::path::PathBuf)>, Failure
     Ok(found)
 }
 
+fn setup(library: &str, list: &str, fixtures: &str, agave: &str, work: &str) -> faults::Setup {
+    faults::Setup {
+        library: library.into(),
+        list: list.into(),
+        fixtures: fixtures.into(),
+        agave: agave.into(),
+        work: work.into(),
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -52,6 +67,23 @@ fn main() -> ExitCode {
             run::run(client, library, set, fixtures, out, shard).map(|()| true)
         }
         ["check", set, fixtures, a, b, details] => check::check(set, fixtures, a, b, details),
+        ["reach", library, list, fixtures, agave, work] => {
+            faults::reach(&setup(library, list, fixtures, agave, work))
+        }
+        [
+            "measure",
+            library,
+            list,
+            fixtures,
+            agave,
+            work,
+            set,
+            statesyn,
+            solcap_tools,
+        ] => {
+            let setup = setup(library, list, fixtures, agave, work);
+            faults::measure(&setup, set, statesyn, solcap_tools)
+        }
         _ => Err(USAGE.into()),
     };
     match result {
