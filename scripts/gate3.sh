@@ -9,9 +9,6 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$ROOT"
 what=$1
-# Not in pins.env: it is only a baseline here.
-solcap_tools_repo=https://github.com/firedancer-io/solcap-tools
-solcap_tools_commit=44dc8e2a5c65435daf57b009c108234f316224f7
 [[ -f "$OUT/agave-capture/lib.so" ]] || scripts/build-patched.sh agave agave-capture agave-capture
 [[ -f "$OUT/firedancer-faults/lib.so" ]] ||
   scripts/build-patched.sh firedancer firedancer-faults firedancer-capture firedancer-faults
@@ -33,13 +30,7 @@ if [[ $what == reach ]]; then
 fi
 cargo build -q --release --locked
 statesyn="${CARGO_TARGET_DIR:-target}/release/statesyn"
-if [[ ! -x "$OUT/solcap-tools" ]]; then
-  checkout "$solcap_tools_repo" "$solcap_tools_commit" "$WORK/solcap-tools"
-  # It has no lock file of its own.
-  cp scripts/solcap-tools.Cargo.lock "$WORK/solcap-tools/Cargo.lock"
-  cargo build -q --release --locked --manifest-path "$WORK/solcap-tools/Cargo.toml" --target-dir "$WORK/solcap-tools/target"
-  cp "$WORK/solcap-tools/target/release/solcap-tools" "$OUT/solcap-tools"
-fi
+[[ -x "$OUT/solcap-tools" ]] || scripts/build-solcap-tools.sh
 if "$harness" measure "${common[@]}" "$what" "$statesyn" "$OUT/solcap-tools"; then
   echo "GATE 3 passed on fault set $what"
 else

@@ -1,0 +1,11 @@
+[package]
+name = "statesyn-geyser"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+agave-geyser-plugin-interface = "=8.0.0"

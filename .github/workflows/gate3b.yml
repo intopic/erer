@@ -1,0 +1,59 @@
+name: gate3b
+on:
+  push:
+    branches: [main]
+    paths:
+      - pins.env
+      - 'patches/firedancer-chain.patch'
+      - 'chain/**'
+      - 'src/**'
+      - scripts/build-chain.sh
+      - scripts/build-solcap-tools.sh
+      - scripts/gate3b.sh
+      - .github/workflows/gate3b.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gate3b-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        client: [agave, firedancer]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/out/chain-${{ matrix.client }}
+          key: chain-${{ matrix.client }}-${{ matrix.client == 'agave' && hashFiles('pins.env', 'scripts/build-chain.sh', 'chain/plugin/**', 'chain/Cargo.lock') || hashFiles('pins.env', 'scripts/build-chain.sh', 'patches/firedancer-chain.patch') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libudev-dev libclang-dev pkg-config protobuf-compiler
+          bash scripts/build-chain.sh ${{ matrix.client }}
+  chain:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/out/chain-agave
+          key: chain-agave-${{ hashFiles('pins.env', 'scripts/build-chain.sh', 'chain/plugin/**', 'chain/Cargo.lock') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/out/chain-firedancer
+          key: chain-firedancer-${{ hashFiles('pins.env', 'scripts/build-chain.sh', 'patches/firedancer-chain.patch') }}
+          fail-on-cache-miss: true
+      # The logs of the replays stay on the runner. The script prints only pass
+      # or fail for the chain without a fault.
+      - run: scripts/gate3b.sh

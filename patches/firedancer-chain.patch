@@ -1,0 +1,271 @@
+diff --git a/src/app/firedancer-dev/commands/backtest.c b/src/app/firedancer-dev/commands/backtest.c
+index 595d84b..f405f0d 100644
+--- a/src/app/firedancer-dev/commands/backtest.c
++++ b/src/app/firedancer-dev/commands/backtest.c
+@@ -569,6 +569,7 @@ backtest_cmd_fn( args_t *   args,
+   if( args->backtest.no_watch ) {
+     volatile ulong const * backt_metrics = fd_metrics_tile( config->topo.tiles[ fd_topo_find_tile( &config->topo, "backt", 0UL ) ].metrics );
+     while( backt_metrics[ FD_METRICS_GAUGE_TILE_STATE_OFF ]!=2UL ) fd_log_sleep( (long)10e6 );
++    if( strlen( config->capture.solcap_capture ) ) fd_log_sleep( (long)2e9 ); /* statesyn: the capture tile still writes the last slot */
+   } else {
+     watch_cmd_fn( &watch_args, config );
+ 
+diff --git a/src/discof/backtest/fd_backtest_tile.c b/src/discof/backtest/fd_backtest_tile.c
+index b1f6078..ca854ab 100644
+--- a/src/discof/backtest/fd_backtest_tile.c
++++ b/src/discof/backtest/fd_backtest_tile.c
+@@ -6,6 +6,7 @@
+ #include "../../disco/shred/fd_shred_tile.h"
+ #include "../../disco/repair/fd_repair_tile.h"
+ #include "../../flamenco/alpenglow/fd_block_marker_serde.h"
++#include "../../flamenco/runtime/fd_statesyn.h"
+ #include "../../discof/restore/utils/fd_ssmsg.h"
+ #include "../../discof/votor/fd_votor_tile.h"
+ #include "../../choreo/votor/fd_cert.h"
+@@ -520,7 +521,8 @@ returnable_frag( fd_backt_tile_t *   ctx,
+       } else {
+         /* Do not change this log as it is used in offline replay */
+         FD_BASE58_ENCODE_32_BYTES( slot_info.bank_hash.uc, bh_exp_b58 );
+-        FD_LOG_ERR(( "Bank hash mismatch! slot=%lu expected=%s, got=%s", msg->slot, bh_exp_b58, bh_got_b58 ));
++        if( fd_statesyn_fault() ) FD_LOG_WARNING(( "Bank hash mismatch with a planted fault, slot=%lu", msg->slot ));
++        else FD_LOG_ERR(( "Bank hash mismatch! slot=%lu expected=%s, got=%s", msg->slot, bh_exp_b58, bh_got_b58 ));
+       }
+       if( slot_info.rooted ) {
+         FD_TEST( !rooted_slots_full( ctx->rooted_slots ) );
+diff --git a/src/discof/replay/fd_replay_tile.c b/src/discof/replay/fd_replay_tile.c
+index de17a7e..f67f345 100644
+--- a/src/discof/replay/fd_replay_tile.c
++++ b/src/discof/replay/fd_replay_tile.c
+@@ -45,6 +45,7 @@
+ #include "../../disco/sleep/fd_sleep.h"
+ #include "../pfetch/fd_pfetch_tile.h"
+ #include "../../flamenco/runtime/fd_runtime.h"
++#include "../../flamenco/runtime/fd_statesyn.h"
+ #include "../../flamenco/runtime/fd_runtime_stack_tmpl.h"
+ 
+ #include "../../flamenco/runtime/sysvar/fd_sysvar_cache.h"
+@@ -887,6 +888,9 @@ replay_block_start( fd_replay_tile_t * ctx,
+   /* Update required runtime state and handle potential boundary. */
+ 
+   int is_epoch_boundary = 0;
++  /* statesyn: index 0 is the start of the slot, i+1 is transaction i and
++     ULONG_MAX is the end of the slot. */
++  if( FD_UNLIKELY( ctx->capture_ctx ) ) ctx->capture_ctx->current_txn_idx = 0UL;
+   fd_runtime_block_execute_prepare( ctx->banks, bank, ctx->accdb, ctx->runtime_stack, ctx->capture_ctx, &is_epoch_boundary );
+   FD_CHECK_CRIT( !is_epoch_boundary || FD_FEATURE_ACTIVE_BANK( bank, alpenglow ), "alpenglow feature is not active" );
+ 
+@@ -2032,7 +2036,7 @@ replay_block_complete( fd_replay_tile_t *        ctx,
+                        ulong                     execution_fees_pre_settle,
+                        ulong                     priority_fees_pre_settle ) {
+   fd_hash_t const * footer_bank_hash = &footer->bank_hash;
+-  if( FD_UNLIKELY( memcmp( footer_bank_hash->uc, bank->f.bank_hash.uc, sizeof(fd_hash_t) ) ) ) {
++  if( FD_UNLIKELY( memcmp( footer_bank_hash->uc, bank->f.bank_hash.uc, sizeof(fd_hash_t) ) && !fd_statesyn_fault() ) ) {
+     FD_BASE58_ENCODE_32_BYTES( footer_bank_hash->uc,   footer_bank_hash_b58   );
+     FD_BASE58_ENCODE_32_BYTES( bank->f.bank_hash.uc, executed_bank_hash_b58 );
+     FD_LOG_WARNING(( "slot %lu: bank hash mismatch, footer declares %s but executed %s. ", bank->f.slot, footer_bank_hash_b58, executed_bank_hash_b58 ));
+@@ -2215,6 +2219,7 @@ replay_block_finalize( fd_replay_tile_t *  ctx,
+      has nothing to fan out and finishes the same way.  The footer cache
+      stays out of it while another bank's slices may be writing its
+      memo. */
++  if( FD_UNLIKELY( ctx->capture_ctx ) ) ctx->capture_ctx->current_txn_idx = ULONG_MAX; /* statesyn */
+   if( FD_UNLIKELY( !footer || ctx->capture_ctx || ctx->report_runtime_diffs ) ) {
+     if( FD_UNLIKELY( fd_runtime_block_execute_finalize( bank, ctx->accdb, ctx->capture_ctx, footer, ctx->shred_version, ctx->rewards_in_flight_cnt ? NULL : ctx->footer_cache ) ) ) goto bad_footer;
+     if( FD_UNLIKELY( ctx->report_runtime_diffs ) ) replay_runtime_block_emit( ctx, bank, execution_fees_pre_settle, priority_fees_pre_settle, tips_pre_settle );
+@@ -3162,7 +3167,7 @@ dispatch_task( fd_replay_tile_t *  ctx,
+       exec_msg->index_in_slot = txn_info->index_in_slot;
+       exec_msg->want_alts     = !!(txn_info->flags & FD_SCHED_TXN_ALT_UNRESOLVED);
+       if( FD_UNLIKELY( ctx->capture_ctx ) ) {
+-        exec_msg->capture_txn_idx = ctx->capture_ctx->current_txn_idx++;
++        exec_msg->capture_txn_idx = exec_msg->index_in_slot+1UL; /* statesyn */
+       }
+       fd_stem_publish( stem, exec_out->idx, (FD_EXECRP_TT_TXN_EXEC<<32) | task->txn_exec->exec_idx, exec_out->chunk, sizeof(*exec_msg), 0UL, 0UL, fd_frag_meta_ts_comp( fd_tickcount() ) );
+       exec_out->chunk = fd_dcache_compact_next( exec_out->chunk, sizeof(*exec_msg), exec_out->chunk0, exec_out->wmark );
+diff --git a/src/discof/replay/fd_sched.c b/src/discof/replay/fd_sched.c
+index 2e6f0ca..bb0bc60 100644
+--- a/src/discof/replay/fd_sched.c
++++ b/src/discof/replay/fd_sched.c
+@@ -12,6 +12,7 @@
+ #include "../../disco/pack/fd_chkdup.h"
+ #include "../../disco/shred/fd_shredder.h" /* FD_SHREDDER_CHAINED_FEC_SET_PAYLOAD_SZ */
+ #include "../../flamenco/runtime/fd_runtime.h" /* for fd_runtime_load_txn_address_lookup_tables */
++#include "../../flamenco/runtime/fd_statesyn.h"
+ #include "../../flamenco/runtime/fd_system_ids.h"
+ #include "../../flamenco/runtime/sysvar/fd_sysvar_slot_hashes.h" /* for ALUTs */
+ 
+@@ -1488,7 +1489,7 @@ lthash_pick_mode( fd_sched_t *       sched,
+   FD_TEST( !block->lthash_in_flight_cnt && !block->sub_in_flight_cnt && !block->add_created_cnt );
+   block->lthash_mode_picked = 1;
+   ulong free_reservations = (~sched->lthash_oob_reserved)&fd_ulong_mask_lsb( (int)sched->lthash_oob_block_max );
+-  if( FD_LIKELY( free_reservations ) ) {
++  if( FD_LIKELY( free_reservations && !fd_statesyn_fault() ) ) {
+     int reservation = fd_ulong_find_lsb( free_reservations );
+     FD_TEST( fd_lthash_is_zero( sched->lthash_delta+reservation ) );
+     sched->lthash_oob_reserved    = fd_ulong_set_bit( sched->lthash_oob_reserved, reservation );
+diff --git a/src/flamenco/runtime/fd_runtime.c b/src/flamenco/runtime/fd_runtime.c
+index 83acc51..565590f 100644
+--- a/src/flamenco/runtime/fd_runtime.c
++++ b/src/flamenco/runtime/fd_runtime.c
+@@ -8,6 +8,7 @@
+ #include "fd_hashes.h"
+ #include "fd_runtime_stack.h"
+ #include "fd_accdb_svm.h"
++#include "fd_statesyn.h"
+ #include "../genesis/fd_genesis_parse.h"
+ #include "fd_txncache.h"
+ #include "fd_compute_budget_details.h"
+@@ -1119,6 +1120,19 @@ fd_runtime_pre_execute_check( fd_runtime_t *      runtime,
+   return err;
+ }
+ 
++/* statesyn: records what the account database holds for an account after
++   a transaction was committed.  The stock capture records what was
++   hashed, which hides an account that is stored wrongly. */
++
++static void
++fd_statesyn_capture_stored( fd_runtime_t *      runtime,
++                            fd_bank_t *         bank,
++                            fd_pubkey_t const * pubkey ) {
++  fd_acc_t acc = fd_accdb_read_one( runtime->accdb, bank->accdb_fork_id, pubkey->uc );
++  fd_hashes_capture_account( pubkey->uc, acc.owner, acc.lamports, acc.executable, acc.data, acc.data_len, bank, runtime->log.capture_ctx );
++  fd_accdb_unread_one( runtime->accdb, &acc );
++}
++
+ /* fd_runtime_lthash_account updates the running lthash of the bank
+    given an account that might have been updated. */
+ 
+@@ -1211,7 +1225,8 @@ fd_runtime_commit_txn( fd_runtime_t *      runtime,
+         fd_vote_stakes_update_state( vote_stakes, bank->vote_stakes_fork_id, pubkey, is_valid );
+       }
+ 
+-      fd_runtime_lthash_account( runtime, bank, pubkey, account, runtime->log.capture_ctx );
++      fd_runtime_lthash_account( runtime, bank, pubkey, account, NULL );
++      if( FD_UNLIKELY( fd_statesyn_fault_hits( bank, pubkey, txn_in->index_in_slot+1UL ) ) ) fd_statesyn_fault_apply( account );
+     }
+ 
+     /* Atomically add all accumulated tips to the bank once after
+@@ -1274,7 +1289,7 @@ fd_runtime_commit_txn( fd_runtime_t *      runtime,
+       }
+       nonce_account->executable = nonce_account->prior_executable;
+       nonce_account->commit = 1;
+-      fd_runtime_lthash_account( runtime, bank, &txn_out->accounts.keys[ txn_out->accounts.nonce_idx_in_txn ], nonce_account, runtime->log.capture_ctx );
++      fd_runtime_lthash_account( runtime, bank, &txn_out->accounts.keys[ txn_out->accounts.nonce_idx_in_txn ], nonce_account, NULL );
+     }
+ 
+     /* Now, we must only save the fee payer if the nonce account was not
+@@ -1290,7 +1305,7 @@ fd_runtime_commit_txn( fd_runtime_t *      runtime,
+       fee_payer_account->executable = fee_payer_account->prior_executable;
+ 
+       fee_payer_account->commit = 1;
+-      fd_runtime_lthash_account( runtime, bank, &txn_out->accounts.keys[ FD_FEE_PAYER_TXN_IDX ], fee_payer_account, runtime->log.capture_ctx );
++      fd_runtime_lthash_account( runtime, bank, &txn_out->accounts.keys[ FD_FEE_PAYER_TXN_IDX ], fee_payer_account, NULL );
+     }
+   }
+ 
+@@ -1302,6 +1317,15 @@ fd_runtime_commit_txn( fd_runtime_t *      runtime,
+                          runtime->accounts.executable_cnt, runtime->accounts.executable );
+     runtime->accounts.executable_cnt = 0UL;
+   }
++
++  if( FD_UNLIKELY( runtime->log.capture_ctx ) ) {
++    for( ushort i=0; i<txn_out->accounts.cnt; i++ ) {
++      int rolled_back = i==FD_FEE_PAYER_TXN_IDX || i==txn_out->accounts.nonce_idx_in_txn;
++      int written     = txn_out->err.txn_err ? !txn_out->err.is_noop && rolled_back
++                                             : txn_out->accounts.is_writable[ i ] && txn_out->accounts.touched[ i ];
++      if( written ) fd_statesyn_capture_stored( runtime, bank, &txn_out->accounts.keys[ i ] );
++    }
++  }
+ }
+ 
+ void
+diff --git a/src/flamenco/runtime/fd_statesyn.h b/src/flamenco/runtime/fd_statesyn.h
+new file mode 100644
+index 0000000..bb1ed5d
+--- /dev/null
++++ b/src/flamenco/runtime/fd_statesyn.h
+@@ -0,0 +1,86 @@
++#ifndef HEADER_fd_src_flamenco_runtime_fd_statesyn_h
++#define HEADER_fd_src_flamenco_runtime_fd_statesyn_h
++
++/* Planted storage faults for statesyn's Phase 3B, never for production.
++   STATESYN_FAULT selects one fault.  It hits the write of the account
++   STATESYN_FAULT_KEY (hex) by a transaction in slot STATESYN_FAULT_SLOT.
++   Each fault changes only what is stored, after the bank has hashed the
++   correct account, so nothing in the bank hash shows it at that point.
++
++   While STATESYN_FAULT is set, even to "none", every block hashes its
++   accounts in band and a wrong bank hash does not stop the replay.
++
++   A line with the slot, the stage (transaction index + 1) and the
++   account goes to STATESYN_FAULT_LOG when the fault fires. */
++
++#include "fd_bank.h"
++#include "../accdb/fd_accdb.h"
++#include "../../ballet/hex/fd_hex.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static inline char const *
++fd_statesyn_fault( void ) {
++  return getenv( "STATESYN_FAULT" );
++}
++
++/* fd_statesyn_fault_hits returns 1 if the selected fault is for this
++   write, and logs that it fires. */
++
++static inline int
++fd_statesyn_fault_hits( fd_bank_t const *   bank,
++                        fd_pubkey_t const * pubkey,
++                        ulong               stage ) {
++  char const * fault = fd_statesyn_fault();
++  if( FD_LIKELY( !fault || !strcmp( fault, "none" ) ) ) return 0;
++  char const * key  = getenv( "STATESYN_FAULT_KEY" );
++  char const * slot = getenv( "STATESYN_FAULT_SLOT" );
++  char const * log  = getenv( "STATESYN_FAULT_LOG" );
++  FD_TEST( key && slot && log );
++  if( FD_LIKELY( strtoul( slot, NULL, 10 )!=bank->f.slot ) ) return 0;
++  char hex[ 65 ];
++  fd_hex_encode( hex, pubkey->uc, 32UL );
++  hex[ 64 ] = '\0';
++  if( FD_LIKELY( strcmp( hex, key ) ) ) return 0;
++  FILE * file = fopen( log, "a" );
++  FD_TEST( file );
++  fprintf( file, "%lu %lu %s\n", bank->f.slot, stage, hex );
++  FD_TEST( !fclose( file ) );
++  return 1;
++}
++
++/* fd_statesyn_fault_apply changes what will be stored for account. */
++
++static inline void
++fd_statesyn_fault_apply( fd_acc_t * account ) {
++  char const * fault = fd_statesyn_fault();
++  if( !strcmp( fault, "extra_lamport" ) ) {
++    account->lamports++;
++  } else if( !strcmp( fault, "token_amount" ) ) {
++    FD_TEST( account->data_len>=72UL );
++    fd_accdb_acc_data_mut( account, account->data_len )[ 64 ]++;
++  } else if( !strcmp( fault, "stake_amount" ) ) {
++    FD_TEST( account->data_len>=164UL );
++    fd_accdb_acc_data_mut( account, account->data_len )[ 156 ]++;
++  } else if( !strcmp( fault, "vote_withdrawer" ) ) {
++    FD_TEST( account->data_len>=68UL && account->prior_data_len>=68UL );
++    uchar prior[ 32 ];
++    memcpy( prior, account->prior_data+36UL, 32UL );
++    memcpy( fd_accdb_acc_data_mut( account, account->data_len )+36UL, prior, 32UL );
++  } else if( !strcmp( fault, "created_owner" ) ) {
++    FD_TEST( !account->prior_lamports && account->lamports );
++    account->owner[ 31 ] = (uchar)( account->owner[ 31 ]^1 );
++  } else if( !strcmp( fault, "close_lost" ) ) {
++    FD_TEST( account->prior_lamports && !account->lamports );
++    account->commit = 0;
++  } else if( !strcmp( fault, "write_lost" ) ) {
++    FD_TEST( account->prior_lamports && account->lamports );
++    account->commit = 0;
++  } else {
++    FD_LOG_ERR(( "unknown STATESYN_FAULT %s", fault ));
++  }
++}
++
++#endif /* HEADER_fd_src_flamenco_runtime_fd_statesyn_h */

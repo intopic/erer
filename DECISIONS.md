@@ -94,3 +94,51 @@ Written before statesyn was run on any fault.
 - A fault counts as located only if statesyn names the right slot, calls the
   right transaction (or slot start or end) exact, and names every account that
   the fault wrote wrongly.
+
+## D5. The chain of Phase 3B, and what counts as a silent fault
+
+Written before Firedancer replayed the chain for the first time.
+
+**The chain.** `solana-test-validator` (Agave, one node, loopback only) makes
+the blocks. Then each client replays all of them from the genesis file on its
+own: Agave with `agave-ledger-tool verify`, Firedancer with `firedancer-dev
+backtest`. No state goes from one client to the other. The transactions are in
+`chain/src/drive.rs`; all of them must succeed. Epochs have 64 slots, so the
+chain also crosses epoch boundaries.
+
+- Agave is not patched. A Geyser plugin (`chain/plugin`) writes down every
+  account write with its transaction. The result must agree with the account
+  lists and with the accounts hash that Agave itself records, in every slot.
+- `patches/firedancer-chain.patch` changes three things in the capture. The
+  index is the place of the transaction in the block, not the order in which it
+  was sent to a tile. After each transaction the written accounts are read back
+  from Firedancer's own account database. The stock capture records what was
+  hashed, so it cannot show an account that was stored wrongly.
+- Eleven runtime features are off (`chain/deactivated-features.txt`), because
+  this Firedancer does not implement them. With them on, a difference would be
+  expected and would say nothing.
+- The votes of this protocol version (Alpenglow) are certificates in the block,
+  not transactions. "Vote" means instructions of the vote program.
+
+**A silent fault** stores something else than it hashes. At its start the bank
+hash of the faulted client is still right. The fault shows only when a later
+transaction uses the account again. Firedancer normally hashes accounts out of
+band, from what it stored, so this kind of fault would show at once. While
+`STATESYN_FAULT` is set, blocks use its other path, which hashes the result of
+the transaction directly. Both paths are in the stock client. The chain must
+pass with both of them, without a fault.
+
+**The faults** (`fd_statesyn.h`), one build, chosen by environment variables:
+one lamport too many, a wrong token amount, a wrong stake amount, a change of
+the vote authority that is lost, a wrong owner of a new account, a closing that
+is lost, a changed balance that is lost.
+
+**Where a fault starts** is the first write, in Agave's record, that suits the
+fault and whose account is not written again for 10 or more slots
+(`statesyn-chain plan`). The faulted client logs the slot and the transaction
+when the fault fires. That log is the truth, not statesyn's answer.
+
+**When it becomes visible** is the first slot where the bank fields of the two
+clients differ. A fault passes only if that is 10 or more slots after its start
+and statesyn names the start slot, the transaction (as exact) and that one
+account.
