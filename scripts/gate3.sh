@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # GATE 3 in one command: gate3.sh <reach [part/parts] | open | holdout | all>
-# Runs a copy of Firedancer with planted faults over the public blocks.
-#   reach    counts the blocks each fault changes, without running statesyn
+# Runs a copy of Firedancer with planted faults over the public block and
+# transaction fixtures.
+#   reach    counts the fixtures each fault changes, without running statesyn
 #   others   measures statesyn, solcap-tools and the bank hash alone on that
 #            set of faults from harness/faults.tsv
 # Builds and fetches what is missing.
@@ -16,13 +17,16 @@ solcap_tools_commit=44dc8e2a5c65435daf57b009c108234f316224f7
   scripts/build-patched.sh firedancer firedancer-faults firedancer-capture firedancer-faults
 cargo build -q --release --locked --manifest-path harness/Cargo.toml
 harness="${CARGO_TARGET_DIR:-harness/target}/release/statesyn-harness"
-scripts/fetch-vectors.sh block
+scripts/fetch-vectors.sh block txn
 allow_large_reservations
-blocks="$WORK/vectors/stable/block" agave="$WORK/captures/agave/block"
-rm -rf "$agave"
-"$harness" run agave "$OUT/agave-capture/lib.so" block "$blocks" "$agave" \
-  > "$WORK/logs/run-agave-block.log" 2>&1 || { echo "agave stopped early. Details are only in the local log file."; exit 1; }
-common=("$OUT/firedancer-faults/lib.so" harness/faults.tsv "$blocks" "$agave" "$WORK/faults")
+fixtures="$WORK/vectors/stable" agave="$WORK/captures/agave"
+for set in block txn; do
+  rm -rf "${agave:?}/$set"
+  "$harness" run agave "$OUT/agave-capture/lib.so" "$set" "$fixtures/$set" "$agave/$set" \
+    > "$WORK/logs/run-agave-$set-0.log" 2>&1 ||
+    { echo "agave stopped early. Details are only in the local log file."; exit 1; }
+done
+common=("$OUT/firedancer-faults/lib.so" harness/faults.tsv "$fixtures" "$agave" "$WORK/faults")
 if [[ $what == reach ]]; then
   "$harness" reach "${common[@]}" "${2:-0/1}"
   exit

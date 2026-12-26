@@ -2,7 +2,11 @@
 //! statesyn must find no difference.
 
 use {
-    crate::{Failure, fixtures, run::RawFixture, sides::Sides},
+    crate::{
+        Failure, fixtures,
+        run::RawFixture,
+        sides::{Sides, written},
+    },
     prost::Message,
     protosol::protos::{BlockEffects, InstrContext, InstrEffects, TxnResult},
     statesyn::{
@@ -71,11 +75,6 @@ pub fn check(
                     TxnResult::decode(&out_b[..])?,
                 ];
                 let agree = [a == expected, b == expected];
-                let written = |r: TxnResult| match (r.executed, r.txn_error) {
-                    (false, _) => Vec::new(),
-                    (true, 0) => r.modified_accounts,
-                    (true, _) => r.rollback_accounts,
-                };
                 (agree, Sides::effects(None, [written(a), written(b)])?)
             }
             "instr" => {

@@ -1,33 +1,41 @@
-//! Phase 3: runs a copy of Firedancer with planted faults over the public
-//! block fixtures and measures whether statesyn finds each fault.
+//! Phase 3: runs a copy of Firedancer with planted faults over public fixtures
+//! and measures whether statesyn finds each fault.
 //!
 //! The truth comes from the faulted client itself: it logs each account it
 //! wrote wrongly, and when (`patches/firedancer-faults.patch`). Whether the
-//! state really changed comes from its bank hash. Neither uses statesyn.
+//! state really changed comes from the expected output of the fixture. Neither
+//! uses statesyn.
+//!
+//! No transaction of the public blocks succeeds, so faults in execution cannot
+//! show there. They are measured on slots put together from public transaction
+//! fixtures that write different accounts.
 
 use {
     crate::{
         Failure, fixtures,
         run::RawFixture,
-        sides::{self, Sides},
+        sides::{self, Sides, hashed_state, written},
     },
     prost::Message,
-    protosol::protos::BlockEffects,
+    protosol::protos::{BlockEffects, TxnContext, TxnResult},
     statesyn::{
         compare::{Options, TxnIndexing, compare},
-        model::{Capture, Key, Write},
-        report::{Certainty, Stage, address},
+        lthash::LtHash,
+        model::{Bank, Capture, Key, Slot, State, Write},
+        report::{Certainty, Report, Stage, address},
         solcap,
     },
     std::{
         collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+        fmt,
         path::{Path, PathBuf},
         process::Command,
+        str::FromStr,
         sync::{
             Mutex,
             atomic::{AtomicUsize, Ordering},
         },
-        time::Instant,
+        time::{Duration, Instant},
     },
 };
 
@@ -36,25 +44,67 @@ const SEQUENCE: usize = 30;
 /// The first wrong slot is one of the first this many.
 const FIRST_WRONG: usize = 25;
 const FIRST_SLOT: u64 = 1000;
-const MOST_CRASHES: usize = 20;
+/// Transactions in a slot that is put together from transaction fixtures.
+const TRANSACTIONS: usize = 10;
+/// Fixtures tried to fill such a slot.
+const TRIES: usize = 500;
+const MOST_CRASHES: usize = 10;
+/// A client that needs longer for one fixture is stopped.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 pub struct Setup {
     pub library: String,
     pub list: String,
-    pub fixtures: String,
-    /// Captures of the unchanged Agave build.
-    pub agave: String,
+    /// Has the public fixture sets as `block` and `txn`.
+    pub fixtures: PathBuf,
+    /// What the unchanged Agave build did, also as `block` and `txn`.
+    pub agave: PathBuf,
     pub work: PathBuf,
+}
+
+/// Which public fixtures a fault is measured on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Block,
+    Txn,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Block => "block",
+            Self::Txn => "txn",
+        }
+    }
+}
+
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for Kind {
+    type Err = Failure;
+    fn from_str(name: &str) -> Result<Self, Failure> {
+        match name {
+            "block" => Ok(Self::Block),
+            "txn" => Ok(Self::Txn),
+            _ => Err(format!("unknown fixture set {name}").into()),
+        }
+    }
 }
 
 #[derive(Clone)]
 struct Fault {
     number: u32,
     set: String,
+    /// Not known before a fault is chosen.
+    kind: Option<Kind>,
     name: String,
 }
 
-/// The first place where the faulted client went wrong in a block.
+/// The first place where the faulted client went wrong.
 #[derive(Clone)]
 struct Truth {
     stage: u64,
@@ -64,18 +114,46 @@ struct Truth {
     outcome: bool,
 }
 
-#[derive(Default)]
-struct Block {
-    name: String,
-    fixture: PathBuf,
+/// What the faulted client did on one fixture.
+struct Case {
+    /// Position in `Public::fixtures`.
+    fixture: usize,
     truth: Option<Truth>,
-    /// The bank hash is not the expected one.
+    /// The state after it is not the expected one.
     changed: bool,
     /// The faulted client gave no state to compare.
     no_state: bool,
+    /// Transactions only: the accounts the faulted client wrote.
+    writes: Vec<(Key, State)>,
 }
 
-/// Transaction errors per stage, from the log of one block.
+/// One public fixture, and what the unchanged Agave build did on it.
+struct Fixture {
+    name: String,
+    path: PathBuf,
+    /// Blocks only: the expected bank hash.
+    bank_hash: Vec<u8>,
+    /// Transactions only. Data is replaced by its hash, as in the effects.
+    before: HashMap<Key, State>,
+    expected: Vec<(Key, State)>,
+    agave: Vec<(Key, State)>,
+}
+
+struct Public {
+    kind: Kind,
+    fixtures: Vec<Fixture>,
+    /// What each transaction returns without a fault, per fixture.
+    outcomes: Vec<Outcomes>,
+}
+
+/// A slot of both sides, with the state before it.
+struct Built {
+    before: Vec<Write>,
+    sides: [Slot; 2],
+    truth: Option<Truth>,
+}
+
+/// Transaction errors per stage, from the log of one fixture.
 type Outcomes = BTreeMap<u64, i64>;
 
 fn faults(list: &str) -> Result<Vec<Fault>, Failure> {
@@ -84,12 +162,13 @@ fn faults(list: &str) -> Result<Vec<Fault>, Failure> {
         if line.starts_with('#') || line.is_empty() {
             continue;
         }
-        let [number, set, name] = line.splitn(3, '\t').collect::<Vec<_>>()[..] else {
-            return Err(format!("{list}: expected number, set, name: {line}").into());
+        let [number, set, kind, name] = line.splitn(4, '\t').collect::<Vec<_>>()[..] else {
+            return Err(format!("{list}: expected number, set, fixtures, name: {line}").into());
         };
         faults.push(Fault {
             number: number.parse()?,
             set: set.into(),
+            kind: (kind != "-").then(|| kind.parse()).transpose()?,
             name: name.into(),
         });
     }
@@ -152,69 +231,309 @@ fn read_log(log: &str, normal: Option<&Outcomes>) -> Result<(Option<Truth>, Outc
     Ok((truth, outcomes))
 }
 
-/// Runs one fault over every block. A crash loses only the block it is in, but
-/// after `MOST_CRASHES` of them the remaining blocks are not run, because each
-/// start of the client takes seconds. They then count as blocks without state.
-fn execute(setup: &Setup, number: u32, out: &Path) -> Result<(), Failure> {
+/// Runs one fault over every fixture of a set. A crash loses only the fixture
+/// it is in, but after `MOST_CRASHES` of them the remaining ones are not run,
+/// because each start of the client takes seconds. They then count as fixtures
+/// without state.
+fn execute(setup: &Setup, number: u32, kind: Kind, out: &Path) -> Result<(), Failure> {
     let _ = std::fs::remove_dir_all(out);
     std::fs::create_dir_all(out)?;
     let log = std::fs::File::create(out.join("client.log"))?;
     let start = Instant::now();
-    for crashes in 0..=MOST_CRASHES {
-        let status = Command::new(std::env::current_exe()?)
-            .args(["run", "firedancer", &setup.library, "block"])
-            .args([&setup.fixtures])
-            .arg(out)
+    let mut crashes = 0;
+    loop {
+        let mut client = Command::new(std::env::current_exe()?)
+            .args(["run", "firedancer", &setup.library, kind.name()])
+            .args([&setup.fixtures.join(kind.name()), out])
             .env("STATESYN_FAULT", number.to_string())
             .env("STATESYN_FAULT_LOG", out.join("fault.log"))
             .stdout(log.try_clone()?)
             .stderr(log.try_clone()?)
-            .status()?;
-        if status.success() || crashes == MOST_CRASHES {
-            let seconds = start.elapsed().as_secs();
-            eprintln!("fault {number}: {crashes} crashes, {seconds} s");
-            return Ok(());
-        }
-        if !out.join("progress-0").exists() {
+            .spawn()?;
+        let progress = || std::fs::read_to_string(out.join("progress-0")).unwrap_or_default();
+        let (mut last, mut since) = (progress(), Instant::now());
+        let finished = loop {
+            if let Some(status) = client.try_wait()? {
+                break status.success();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            let now = progress();
+            if now != last {
+                (last, since) = (now, Instant::now());
+            } else if since.elapsed() > PATIENCE {
+                client.kill()?;
+                client.wait()?;
+                break false;
+            }
+        };
+        if !finished && progress().is_empty() {
             return Err(format!("fault {number}: the client does not start").into());
         }
+        crashes += usize::from(!finished);
+        if finished || crashes == MOST_CRASHES {
+            let seconds = start.elapsed().as_secs();
+            eprintln!("fault {number}, {kind}: {crashes} crashes, {seconds} s");
+            return Ok(());
+        }
     }
-    unreachable!("the last round returns")
 }
 
-fn blocks(
-    setup: &Setup,
-    out: &Path,
-    normal: Option<&HashMap<String, Outcomes>>,
-) -> Result<(Vec<Block>, HashMap<String, Outcomes>), Failure> {
-    let mut blocks = Vec::new();
-    let mut all_outcomes = HashMap::new();
-    for (name, path) in fixtures(Path::new(&setup.fixtures))? {
-        let fixture = RawFixture::decode(&std::fs::read(&path)?[..])?;
-        let expected = BlockEffects::decode(&fixture.output[..])?;
-        if expected.has_error {
-            continue; // both clients reject this block
-        }
-        let mut block = Block {
-            name: name.clone(),
-            fixture: path,
-            ..Block::default()
-        };
-        let output = std::fs::read(out.join(name.clone() + ".out"));
-        match output.map(|o| BlockEffects::decode(&o[..])) {
-            Ok(Ok(effects)) if !effects.has_error => {
-                block.changed = effects.bank_hash != expected.bank_hash;
-                let log = std::fs::read_to_string(out.join(name.clone() + ".truth"));
-                let normal = normal.map(|n| &n[&name]);
-                let (truth, outcomes) = read_log(&log.unwrap_or_default(), normal)?;
-                block.truth = truth;
-                all_outcomes.insert(name, outcomes);
+fn overlay(before: &HashMap<Key, State>, writes: &[(Key, State)]) -> BTreeMap<Key, State> {
+    let mut states: BTreeMap<Key, State> = before.clone().into_iter().collect();
+    states.extend(writes.iter().cloned());
+    states.retain(|_, state| state.is_some());
+    states
+}
+
+fn states(accounts: &[protosol::protos::AcctState]) -> Result<Vec<(Key, State)>, Failure> {
+    accounts.iter().map(hashed_state).collect()
+}
+
+impl Public {
+    /// Reads the fixtures, and checks that the build with faults behaves like
+    /// the normal one when no fault is selected.
+    fn load(setup: &Setup, kind: Kind) -> Result<Self, Failure> {
+        let mut list = Vec::new();
+        for (name, path) in fixtures(&setup.fixtures.join(kind.name()))? {
+            let fixture = RawFixture::decode(&std::fs::read(&path)?[..])?;
+            let mut own = Fixture {
+                name,
+                path,
+                bank_hash: Vec::new(),
+                before: HashMap::new(),
+                expected: Vec::new(),
+                agave: Vec::new(),
+            };
+            match kind {
+                Kind::Block => {
+                    let expected = BlockEffects::decode(&fixture.output[..])?;
+                    if expected.has_error {
+                        continue; // both clients reject this block
+                    }
+                    own.bank_hash = expected.bank_hash;
+                }
+                Kind::Txn => {
+                    own.expected = states(&written(TxnResult::decode(&fixture.output[..])?))?;
+                    if own.expected.is_empty() {
+                        continue; // not executed, so nothing is written
+                    }
+                    let agave = setup.agave.join("txn").join(own.name.clone() + ".out");
+                    let agave = TxnResult::decode(&std::fs::read(agave)?[..])?;
+                    own.agave = states(&written(agave))?;
+                    let input = TxnContext::decode(&fixture.input[..])?;
+                    own.before = states(&input.account_shared_data)?.into_iter().collect();
+                }
             }
-            _ => block.no_state = true,
+            list.push(own);
         }
-        blocks.push(block);
+        let mut public = Self {
+            kind,
+            outcomes: Vec::new(),
+            fixtures: list,
+        };
+        let out = setup.work.join(format!("{kind}-0"));
+        execute(setup, 0, kind, &out)?;
+        let (cases, outcomes) = public.cases(&out)?;
+        public.outcomes = outcomes;
+        let mut wrong = usize::from(cases.is_empty());
+        for index in 0..cases.len() {
+            let case = &cases[index];
+            wrong += usize::from(case.changed || case.no_state || case.truth.is_some());
+            let built = public.build(setup, &out, &cases, index, &mut Choice(index as u64))?;
+            wrong += usize::from(built.first_divergence(true)?.different);
+        }
+        if wrong > 0 {
+            return Err("the build with faults did not pass with no fault selected".into());
+        }
+        println!(
+            "control: no fault selected, {} fixtures of set {kind}, all as expected, no \
+             difference reported",
+            cases.len()
+        );
+        std::fs::remove_dir_all(out)?;
+        Ok(public)
     }
-    Ok((blocks, all_outcomes))
+
+    /// What the faulted client did, and the outcomes of all transactions.
+    fn cases(&self, out: &Path) -> Result<(Vec<Case>, Vec<Outcomes>), Failure> {
+        let (mut cases, mut all_outcomes) = (Vec::new(), Vec::new());
+        for (index, fixture) in self.fixtures.iter().enumerate() {
+            let mut case = Case {
+                fixture: index,
+                truth: None,
+                changed: false,
+                no_state: false,
+                writes: Vec::new(),
+            };
+            let output = std::fs::read(out.join(fixture.name.clone() + ".out"));
+            match self.kind {
+                Kind::Block => match output.map(|o| BlockEffects::decode(&o[..])) {
+                    Ok(Ok(effects)) if !effects.has_error => {
+                        case.changed = effects.bank_hash != fixture.bank_hash;
+                    }
+                    _ => case.no_state = true,
+                },
+                Kind::Txn => match output.map(|o| TxnResult::decode(&o[..])) {
+                    Ok(Ok(result)) if result.executed => {
+                        case.writes = states(&written(result))?;
+                        case.changed = overlay(&fixture.before, &case.writes)
+                            != overlay(&fixture.before, &fixture.expected);
+                    }
+                    _ => case.no_state = true,
+                },
+            }
+            let mut outcomes = Outcomes::new();
+            if !case.no_state {
+                let log = std::fs::read_to_string(out.join(fixture.name.clone() + ".truth"))?;
+                (case.truth, outcomes) = read_log(&log, self.outcomes.get(index))?;
+            }
+            cases.push(case);
+            all_outcomes.push(outcomes);
+        }
+        Ok((cases, all_outcomes))
+    }
+
+    /// The slot that one case is judged in.
+    fn build(
+        &self,
+        setup: &Setup,
+        out: &Path,
+        cases: &[Case],
+        index: usize,
+        choice: &mut Choice,
+    ) -> Result<Built, Failure> {
+        let fixture = &self.fixtures[cases[index].fixture];
+        match self.kind {
+            Kind::Block => {
+                let input = RawFixture::decode(&std::fs::read(&fixture.path)?[..])?.input;
+                let capture =
+                    |dir: &Path| std::fs::read(dir.join(fixture.name.clone() + ".solcap"));
+                let sides = Sides::block(
+                    &input,
+                    [capture(&setup.agave.join("block"))?, capture(out)?],
+                )?;
+                let before = sides.before();
+                let mut slots = Vec::new();
+                for capture in sides.captures {
+                    slots.extend(capture.slots.into_values());
+                }
+                Ok(Built {
+                    before,
+                    sides: slots.try_into().map_err(|_| "expected one slot per side")?,
+                    truth: cases[index].truth.clone(),
+                })
+            }
+            Kind::Txn => Ok(self.put_together(cases, index, choice)),
+        }
+    }
+
+    /// A slot of transactions that write different accounts. Only the one of
+    /// the case can be wrong, and its place is random.
+    fn put_together(&self, cases: &[Case], index: usize, choice: &mut Choice) -> Built {
+        let keys = |case: &Case| -> Vec<Key> {
+            let agave = &self.fixtures[case.fixture].agave;
+            agave
+                .iter()
+                .chain(&case.writes)
+                .map(|(key, _)| *key)
+                .collect()
+        };
+        let mut used: HashSet<Key> = keys(&cases[index]).into_iter().collect();
+        let mut others = Vec::new();
+        for _ in 0..TRIES {
+            if others.len() + 1 == TRANSACTIONS {
+                break;
+            }
+            let other = choice.below(cases.len());
+            let case = &cases[other];
+            if other == index || case.changed || case.no_state || others.contains(&other) {
+                continue;
+            }
+            let keys = keys(case);
+            if keys.iter().all(|key| !used.contains(key)) {
+                used.extend(keys);
+                others.push(other);
+            }
+        }
+        let place = choice.below(others.len() + 1);
+        others.insert(place, index);
+
+        let mut before = Vec::new();
+        let mut writes = [Vec::new(), Vec::new()];
+        for (transaction, member) in others.iter().enumerate() {
+            let case = &cases[*member];
+            let fixture = &self.fixtures[case.fixture];
+            let own: BTreeSet<Key> = keys(case).into_iter().collect();
+            before.extend(own.into_iter().map(|key| Write {
+                txn_index: Some(0),
+                key,
+                state: fixture.before.get(&key).cloned().flatten(),
+            }));
+            for (all, own) in writes.iter_mut().zip([&fixture.agave, &case.writes]) {
+                all.extend(own.iter().map(|(key, state)| Write {
+                    txn_index: Some(transaction as u64 + 1),
+                    key: *key,
+                    state: state.clone(),
+                }));
+            }
+        }
+        Built {
+            sides: writes.map(|writes| {
+                let bank = bank(&before, &writes, others.len());
+                Slot { bank, writes }
+            }),
+            before,
+            truth: cases[index].truth.clone().map(|truth| Truth {
+                stage: place as u64 + 1,
+                ..truth
+            }),
+        }
+    }
+}
+
+/// Hashes for a slot that no client ran as a whole. The bank hash stands for
+/// the accounts only: it differs exactly if they do.
+fn bank(before: &[Write], writes: &[Write], transactions: usize) -> Bank {
+    let mut states: BTreeMap<Key, &State> = BTreeMap::new();
+    for write in before.iter().chain(writes) {
+        states.insert(write.key, &write.state);
+    }
+    let mut hash = LtHash::default();
+    for (key, state) in states {
+        hash.update(&key, &None, state);
+    }
+    let checksum = Some(hash.checksum());
+    Bank {
+        bank_hash: checksum,
+        parent_bank_hash: Some([0; 32]),
+        accounts_lt_hash_checksum: checksum,
+        last_blockhash: Some([0; 32]),
+        signature_count: Some(transactions as u64),
+    }
+}
+
+impl Built {
+    /// Asks the statesyn library for the first difference.
+    fn first_divergence(&self, with_base: bool) -> Result<Report, Failure> {
+        let one = |number, slot: Slot| Capture {
+            slots: BTreeMap::from([(number, slot)]),
+        };
+        let base = one(
+            0,
+            Slot {
+                writes: self.before.clone(),
+                ..Slot::default()
+            },
+        );
+        let options = Options {
+            base: with_base.then_some(&base),
+            first_only: true,
+            txn_indexing: TxnIndexing::Shifted,
+            ..Options::default()
+        };
+        let [a, b] = self.sides.clone().map(|slot| one(1, slot));
+        Ok(compare(&a, &b, &options)?)
+    }
 }
 
 /// Runs `job` for every fault, a few at a time, and returns the results in
@@ -235,7 +554,7 @@ fn for_each<T: Send>(
                     let Some(fault) = faults.get(index) else {
                         break;
                     };
-                    let result = job(fault).map_err(|e| e.to_string());
+                    let result = job(fault).map_err(|e| format!("fault {}: {e}", fault.number));
                     results.lock().unwrap().insert(index, result);
                 }
             });
@@ -245,59 +564,39 @@ fn for_each<T: Send>(
     Ok(results.collect::<Result<Vec<T>, String>>()?)
 }
 
-/// The faulted build without a fault must behave like the normal one.
-fn control(setup: &Setup) -> Result<HashMap<String, Outcomes>, Failure> {
-    let out = setup.work.join("fault-0");
-    execute(setup, 0, &out)?;
-    let (blocks, outcomes) = blocks(setup, &out, None)?;
-    if blocks.is_empty() || blocks.iter().any(|b| b.changed || b.no_state) {
-        return Err("the build with faults did not pass with no fault selected".into());
-    }
-    for block in &blocks {
-        let sides = load(setup, &out, block)?;
-        if sides.first_divergence()?.different {
-            return Err("the build with faults did not pass with no fault selected".into());
-        }
-    }
-    println!(
-        "control: no fault selected, {} blocks, all as expected, no difference reported",
-        blocks.len()
-    );
-    std::fs::remove_dir_all(out)?;
-    Ok(outcomes)
-}
-
-fn load(setup: &Setup, out: &Path, block: &Block) -> Result<Sides, Failure> {
-    let fixture = std::fs::read(&block.fixture)?;
-    let input = RawFixture::decode(&fixture[..])?.input;
-    let capture = |dir: &Path| std::fs::read(dir.join(block.name.clone() + ".solcap"));
-    Sides::block(&input, [capture(Path::new(&setup.agave))?, capture(out)?])
-}
-
-/// How many blocks each fault reaches. Does not run statesyn on any fault.
+/// How many fixtures each fault reaches. Does not run statesyn on any fault.
 /// `part` is `k/n`: every n-th fault, from the k-th on.
 pub fn reach(setup: &Setup, part: &str) -> Result<bool, Failure> {
     let (part, parts) = part.split_once('/').ok_or("the part must look like 0/4")?;
     let (part, parts): (usize, usize) = (part.parse()?, parts.parse()?);
     let list = faults(&setup.list)?;
     let list: Vec<Fault> = list.into_iter().skip(part).step_by(parts).collect();
-    let normal = control(setup)?;
-    println!("fault\tblocks reached\tstate changed\tchanged, not in log\tno state\tname");
+    let sets = [
+        Public::load(setup, Kind::Block)?,
+        Public::load(setup, Kind::Txn)?,
+    ];
+    println!(
+        "fault\tblocks: logged\tstate changed\tchanged, not logged\tno state\t\
+         transactions: logged\tstate changed\tchanged, not logged\tno state\tname"
+    );
     let rows = for_each(&list, |fault| {
-        let out = setup.work.join(format!("fault-{}", fault.number));
-        execute(setup, fault.number, &out)?;
-        let (blocks, _) = blocks(setup, &out, Some(&normal))?;
-        std::fs::remove_dir_all(&out)?;
-        let count = |test: fn(&Block) -> bool| blocks.iter().filter(|b| test(b)).count();
-        Ok(format!(
-            "{}\t{}\t{}\t{}\t{}\t{}",
-            fault.number,
-            count(|b| b.truth.is_some()),
-            count(|b| b.changed),
-            count(|b| b.changed && b.truth.is_none()),
-            count(|b| b.no_state),
-            fault.name
-        ))
+        let mut row = fault.number.to_string();
+        for public in &sets {
+            let out = setup.work.join(format!("{}-{}", public.kind, fault.number));
+            execute(setup, fault.number, public.kind, &out)?;
+            let (cases, _) = public.cases(&out)?;
+            std::fs::remove_dir_all(&out)?;
+            let tests: [fn(&Case) -> bool; 4] = [
+                |c| c.truth.is_some(),
+                |c| c.changed,
+                |c| c.changed && c.truth.is_none(),
+                |c| c.no_state,
+            ];
+            for test in tests {
+                row += &format!("\t{}", cases.iter().filter(|c| test(c)).count());
+            }
+        }
+        Ok(row + "\t" + &fault.name)
     })?;
     for row in rows {
         println!("{row}");
@@ -341,6 +640,7 @@ struct Row {
     unchanged: usize,
     false_alarms: usize,
     no_state: usize,
+    transactions: usize,
     sequence: Option<Sequence>,
     misses: Vec<String>,
 }
@@ -362,27 +662,38 @@ pub fn measure(
     solcap_tools: &str,
 ) -> Result<bool, Failure> {
     let mut list = faults(&setup.list)?;
-    list.retain(|f| set == "all" || f.set == set);
+    list.retain(|f| f.kind.is_some() && (set == "all" || f.set == set));
     if list.is_empty() {
         return Err(format!("no fault in set {set}").into());
     }
-    let normal = control(setup)?;
+    let sets = [
+        Public::load(setup, Kind::Block)?,
+        Public::load(setup, Kind::Txn)?,
+    ];
     let rows = for_each(&list, |fault| {
-        let out = setup.work.join(format!("fault-{}", fault.number));
-        execute(setup, fault.number, &out)?;
-        let (blocks, _) = blocks(setup, &out, Some(&normal))?;
+        let kind = fault.kind.ok_or("no fixture set")?;
+        let public = sets.iter().find(|s| s.kind == kind).ok_or("no fixtures")?;
+        let out = setup.work.join(format!("{kind}-{}", fault.number));
+        execute(setup, fault.number, kind, &out)?;
+        let (cases, _) = public.cases(&out)?;
         let mut row = Row::default();
-        for block in &blocks {
-            judge_block(setup, &out, block, &mut row)?;
+        let mut choice = Choice(u64::from(fault.number));
+        for (index, case) in cases.iter().enumerate() {
+            if case.no_state {
+                row.no_state += 1;
+                continue;
+            }
+            let built = public.build(setup, &out, &cases, index, &mut choice)?;
+            judge_case(case, &built, &mut row)?;
         }
         if row.changed > 0 {
             row.sequence = Some(judge_sequence(
                 setup,
                 &out,
-                fault.number,
-                &blocks,
-                statesyn,
-                solcap_tools,
+                public,
+                &cases,
+                &mut choice,
+                [statesyn, solcap_tools],
             )?);
         }
         std::fs::remove_dir_all(&out)?;
@@ -392,21 +703,17 @@ pub fn measure(
     Ok(true)
 }
 
-/// One block is one slot: the state before it is known from the fixture.
-fn judge_block(setup: &Setup, out: &Path, block: &Block, row: &mut Row) -> Result<(), Failure> {
-    if block.no_state {
-        row.no_state += 1;
-        return Ok(());
-    }
-    let sides = load(setup, out, block)?;
-    let report = sides.first_divergence()?;
-    if !block.changed {
+/// One case in one slot, with the state before it known, and then without.
+fn judge_case(case: &Case, built: &Built, row: &mut Row) -> Result<(), Failure> {
+    let report = built.first_divergence(true)?;
+    if !case.changed {
         row.unchanged += 1;
         row.false_alarms += usize::from(report.different);
         return Ok(());
     }
     row.changed += 1;
-    let Some(truth) = &block.truth else {
+    row.transactions += built.sides[0].bank.signature_count.unwrap_or(0) as usize;
+    let Some(truth) = &built.truth else {
         row.misses
             .push("the state changed without a log entry".into());
         return Ok(());
@@ -429,18 +736,12 @@ fn judge_block(setup: &Setup, out: &Path, block: &Block, row: &mut Row) -> Resul
     row.only_these += usize::from(verdict.located() && verdict.only_these);
     if !verdict.located() {
         row.misses.push(format!(
-            "truth {right}, transaction {}, account {}",
-            verdict.transaction, verdict.account
+            "difference reported {}, transaction {}, account {}",
+            report.different, verdict.transaction, verdict.account
         ));
     }
 
-    let [a, b] = &sides.captures;
-    let options = Options {
-        first_only: true,
-        txn_indexing: TxnIndexing::Shifted,
-        ..Options::default()
-    };
-    let report = compare(a, b, &options)?;
+    let report = built.first_divergence(false)?;
     let hit = report
         .divergences
         .first()
@@ -482,26 +783,23 @@ fn last_per_stage(writes: Vec<Write>) -> Vec<Write> {
     kept
 }
 
-/// Many slots in one file per side, as a user has them. Blocks are
-/// independent fixtures, so every slot starts by writing its own earlier
-/// state on both sides. The fault first changes the state in a chosen slot.
+/// Many slots in one file per side, as a user has them. The fixtures are
+/// independent, so every slot starts by writing its own earlier state on both
+/// sides. The fault first changes the state in a chosen slot.
 fn judge_sequence(
     setup: &Setup,
     out: &Path,
-    number: u32,
-    blocks: &[Block],
-    statesyn: &str,
-    solcap_tools: &str,
+    public: &Public,
+    cases: &[Case],
+    choice: &mut Choice,
+    [statesyn, solcap_tools]: [&str; 2],
 ) -> Result<Sequence, Failure> {
-    let usable = |b: &&Block| !b.no_state;
-    let wrong: Vec<&Block> = blocks.iter().filter(usable).filter(|b| b.changed).collect();
-    let same: Vec<&Block> = blocks
-        .iter()
-        .filter(usable)
-        .filter(|b| !b.changed)
-        .collect();
-    let mut choice = Choice(u64::from(number));
-    // A fault that reaches every block can only start in the first slot.
+    let pick = |changed: bool| -> Vec<usize> {
+        let usable = |i: &usize| !cases[*i].no_state && cases[*i].changed == changed;
+        (0..cases.len()).filter(usable).collect()
+    };
+    let (wrong, same) = (pick(true), pick(false));
+    // A fault that changes every fixture can only start in the first slot.
     let first = if same.is_empty() {
         0
     } else {
@@ -517,19 +815,15 @@ fn judge_sequence(
         } else {
             &wrong
         };
-        let block = from[choice.below(from.len())];
+        let index = from[choice.below(from.len())];
+        let built = public.build(setup, out, cases, index, choice)?;
         if position == first {
-            truth = block.truth.clone();
+            truth = built.truth;
         }
-        let sides = load(setup, out, block)?;
-        let number = FIRST_SLOT + position as u64;
-        for (whole, capture) in captures.iter_mut().zip(&sides.captures) {
-            let mut slot = sides.before();
-            let (_, own) = capture.slots.iter().next().ok_or("an empty capture")?;
-            slot.bank = own.bank.clone();
-            slot.writes.extend(own.writes.iter().cloned());
-            slot.writes = last_per_stage(slot.writes);
-            whole.slots.insert(number, slot);
+        for (whole, mut slot) in captures.iter_mut().zip(built.sides) {
+            let writes = built.before.iter().cloned().chain(slot.writes).collect();
+            slot.writes = last_per_stage(writes);
+            whole.slots.insert(FIRST_SLOT + position as u64, slot);
         }
     }
     let slot = FIRST_SLOT + first as u64;
@@ -647,15 +941,16 @@ fn ask_solcap_tools(
 fn print(set: &str, list: &[Fault], rows: &[Row]) {
     let tick = |ok: bool| if ok { "yes" } else { "NO" };
     println!(
-        "\nfault\tset\tstate changed in\tlocated\tonly the faulty accounts\t\
+        "\nfault\tset\tfixtures\tstate changed in\tlocated\tonly the faulty accounts\t\
          sequence: slot\ttransaction\taccount\tms\tname"
     );
     for (fault, row) in list.iter().zip(rows) {
         let s = row.sequence.as_ref();
         println!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             fault.number,
             fault.set,
+            fault.kind.map_or("-", Kind::name),
             row.changed,
             row.located,
             row.only_these,
@@ -670,7 +965,7 @@ fn print(set: &str, list: &[Fault], rows: &[Row]) {
             *kinds.entry(miss).or_default() += 1;
         }
         for (kind, count) in kinds {
-            println!("\tmissed in {count} block(s): {kind}");
+            println!("\tmissed in {count} slot(s): {kind}");
         }
     }
 
@@ -713,10 +1008,12 @@ fn print(set: &str, list: &[Fault], rows: &[Row]) {
         "bank hash only\t{}\t0\t0\t0\t-",
         count(|s| s.bank_hash_slot)
     );
-    println!("every block on its own:");
+    println!("every fixture in a slot of its own:");
     println!(
-        "  state changed: {} blocks, located {} ({} name only the faulty accounts)",
+        "  state changed: {} slots with {} transactions, located {} ({} name only the faulty \
+         accounts)",
         sum(|r| r.changed),
+        sum(|r| r.transactions),
         sum(|r| r.located),
         sum(|r| r.only_these)
     );
@@ -726,12 +1023,12 @@ fn print(set: &str, list: &[Fault], rows: &[Row]) {
         sum(|r| r.wrongly_exact_without_base)
     );
     println!(
-        "  state not changed: {} blocks, {} false alarms",
+        "  state not changed: {} slots, {} false alarms",
         sum(|r| r.unchanged),
         sum(|r| r.false_alarms)
     );
     println!(
-        "  block rejected or client stopped: {}",
+        "  fixture rejected or client stopped: {}",
         sum(|r| r.no_state)
     );
 }
@@ -790,5 +1087,66 @@ mod tests {
         assert_eq!(judge(true, &[1]), (true, true));
         assert_eq!(judge(true, &[1, 3]), (false, false));
         assert_eq!(judge(true, &[]), (false, false));
+    }
+
+    /// 40 transactions that each change their own account, one of them wrongly.
+    #[test]
+    fn a_wrong_transaction_is_found_in_a_slot_put_together() {
+        let state = |lamports, data: &[u8]| {
+            let account = statesyn::model::Account {
+                lamports,
+                owner: [9; 32],
+                executable: false,
+                data: data.to_vec(),
+            };
+            account.into_state()
+        };
+        let fixtures: Vec<Fixture> = (1..=40)
+            .map(|n: u8| Fixture {
+                name: String::new(),
+                path: PathBuf::new(),
+                bank_hash: Vec::new(),
+                before: [([n; 32], state(5, &[n]))].into(),
+                expected: vec![([n; 32], state(4, &[n]))],
+                agave: vec![([n; 32], state(4, &[n]))],
+            })
+            .collect();
+        let wrong = 7;
+        let cases: Vec<Case> = (0..40)
+            .map(|i| Case {
+                fixture: i,
+                truth: (i == wrong).then(|| Truth {
+                    stage: 1,
+                    accounts: [[i as u8 + 1; 32]].into(),
+                    outcome: false,
+                }),
+                changed: i == wrong,
+                no_state: false,
+                writes: vec![(
+                    [i as u8 + 1; 32],
+                    state(4 + u64::from(i == wrong), &[i as u8 + 1]),
+                )],
+            })
+            .collect();
+        let public = Public {
+            kind: Kind::Txn,
+            fixtures,
+            outcomes: Vec::new(),
+        };
+        let mut places = BTreeSet::new();
+        for seed in 0..50 {
+            let built = public.put_together(&cases, wrong, &mut Choice(seed));
+            assert_eq!(built.sides[0].bank.signature_count, Some(10));
+            places.insert(built.truth.as_ref().unwrap().stage);
+            let mut row = Row::default();
+            judge_case(&cases[wrong], &built, &mut row).unwrap();
+            assert_eq!((row.changed, row.located, row.only_these), (1, 1, 1));
+            let built = public.put_together(&cases, 3, &mut Choice(seed));
+            judge_case(&cases[3], &built, &mut row).unwrap();
+            assert_eq!((row.unchanged, row.false_alarms), (1, 0));
+            let [a, b] = &built.sides;
+            assert_eq!(a.bank, b.bank);
+        }
+        assert!(places.len() > 5, "the wrong transaction must move around");
     }
 }

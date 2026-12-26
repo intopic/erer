@@ -83,7 +83,7 @@ index cf99a2f..1b3cbdb 100644
    /* Lamports only, data is never written */
    fd_acc_t acc = fd_accdb_write_one_lazy( accdb, bank->accdb_fork_id, pubkey->uc );
 diff --git a/src/flamenco/runtime/fd_executor.c b/src/flamenco/runtime/fd_executor.c
-index 756e9da..23ad361 100644
+index 756e9da..93aacca 100644
 --- a/src/flamenco/runtime/fd_executor.c
 +++ b/src/flamenco/runtime/fd_executor.c
 @@ -2,6 +2,7 @@
@@ -100,9 +100,9 @@ index 756e9da..23ad361 100644
    }
 +  if( fd_statesyn_fault( 20 ) && num_signatures!=txn_descriptor->signature_cnt ) {
 +    num_signatures = txn_descriptor->signature_cnt;
-+    fd_statesyn_fault_hit( accts );
++    fd_statesyn_fault_fee();
 +  }
-+  if( fd_statesyn_fault( 21 ) ) { num_signatures++; fd_statesyn_fault_hit( accts ); }
++  if( fd_statesyn_fault( 21 ) ) { num_signatures++; fd_statesyn_fault_fee(); }
    *ret_execution_fee = FD_RUNTIME_FEE_STRUCTURE_LAMPORTS_PER_SIGNATURE * num_signatures;
    *ret_priority_fee  = fd_get_prioritization_fee( &txn_out->details.compute_budget );
 +  if( *ret_priority_fee ) {
@@ -110,15 +110,15 @@ index 756e9da..23ad361 100644
 +    if( fd_statesyn_fault( 22 ) && !budget->is_v1 &&
 +        fd_uint128_sat_mul( budget->compute_unit_price, budget->compute_unit_limit ) % MICRO_LAMPORTS_PER_LAMPORT ) {
 +      (*ret_priority_fee)--; /* rounds down */
-+      fd_statesyn_fault_hit( accts );
++      fd_statesyn_fault_fee();
 +    }
-+    if( fd_statesyn_fault( 23 ) ) { *ret_priority_fee = 0UL; fd_statesyn_fault_hit( accts ); }
++    if( fd_statesyn_fault( 23 ) ) { *ret_priority_fee = 0UL; fd_statesyn_fault_fee(); }
 +  }
  }
  
  /* Save the fee payer's lamports after fee validation for rollback.
 diff --git a/src/flamenco/runtime/fd_runtime.c b/src/flamenco/runtime/fd_runtime.c
-index 83acc51..3748617 100644
+index 83acc51..38626b1 100644
 --- a/src/flamenco/runtime/fd_runtime.c
 +++ b/src/flamenco/runtime/fd_runtime.c
 @@ -8,6 +8,7 @@
@@ -306,7 +306,7 @@ index 83acc51..3748617 100644
 +/* statesyn: planted faults on an account of a successful transaction.
 +   Returns 1 if its write must be dropped. */
 +
-+static int
++int
 +fd_statesyn_fault_commit( fd_acc_t *          account,
 +                          fd_pubkey_t const * pubkey,
 +                          int                 is_payer ) {
@@ -399,17 +399,37 @@ index 83acc51..3748617 100644
        fee_payer_account->commit = 1;
        fd_runtime_lthash_account( runtime, bank, &txn_out->accounts.keys[ FD_FEE_PAYER_TXN_IDX ], fee_payer_account, runtime->log.capture_ctx );
      }
+diff --git a/src/flamenco/runtime/fd_runtime.h b/src/flamenco/runtime/fd_runtime.h
+index daeb6d8..750ed6c 100644
+--- a/src/flamenco/runtime/fd_runtime.h
++++ b/src/flamenco/runtime/fd_runtime.h
+@@ -452,6 +452,14 @@ fd_runtime_commit_txn( fd_runtime_t *      runtime,
+                        fd_txn_in_t const * txn_in,
+                        fd_txn_out_t *      txn_out );
+ 
++/* statesyn: planted faults on an account of a successful transaction.
++   Returns 1 if its write must be dropped. */
++
++int
++fd_statesyn_fault_commit( fd_acc_t *          account,
++                          fd_pubkey_t const * pubkey,
++                          int                 is_payer );
++
+ /* fd_runtime_cancel_txn cancels the result of a transaction execution
+    and frees any resources that may have been acquired.  A transaction
+    should only be canceled when the transaction is not committable.
 diff --git a/src/flamenco/runtime/fd_statesyn_fault.c b/src/flamenco/runtime/fd_statesyn_fault.c
 new file mode 100644
-index 0000000..4bdb653
+index 0000000..55e090e
 --- /dev/null
 +++ b/src/flamenco/runtime/fd_statesyn_fault.c
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,60 @@
 +#include "fd_statesyn_fault.h"
 +#include <stdio.h>
 +#include <stdlib.h>
 +
 +static ulong fault_stage;
++static int   wrong_fee;
 +
 +int
 +fd_statesyn_fault( int number ) {
@@ -424,6 +444,7 @@ index 0000000..4bdb653
 +void
 +fd_statesyn_fault_stage( ulong stage ) {
 +  fault_stage = stage;
++  wrong_fee   = 0;
 +}
 +
 +static void
@@ -447,21 +468,28 @@ index 0000000..4bdb653
 +}
 +
 +void
-+fd_statesyn_fault_txn_end( int          error,
-+                           void const * keys,
++fd_statesyn_fault_fee( void ) {
++  wrong_fee = 1;
++}
++
++void
++fd_statesyn_fault_txn_end( int           error,
++                           void const *  keys,
 +                           uchar const * is_writable,
-+                           ulong        key_cnt ) {
++                           ulong         key_cnt ) {
 +  log_line( "txn", NULL, error );
 +  for( ulong i=0UL; i<key_cnt; i++ ) {
 +    if( is_writable[ i ] ) log_line( "key", (uchar const *)keys + 32UL*i, 0 );
 +  }
++  if( wrong_fee ) log_line( "hit", keys, 0 );
++  wrong_fee = 0;
 +}
 diff --git a/src/flamenco/runtime/fd_statesyn_fault.h b/src/flamenco/runtime/fd_statesyn_fault.h
 new file mode 100644
-index 0000000..6fc0256
+index 0000000..fc0e5ee
 --- /dev/null
 +++ b/src/flamenco/runtime/fd_statesyn_fault.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,47 @@
 +#ifndef HEADER_fd_src_flamenco_runtime_fd_statesyn_fault_h
 +#define HEADER_fd_src_flamenco_runtime_fd_statesyn_fault_h
 +
@@ -491,11 +519,20 @@ index 0000000..6fc0256
 +void
 +fd_statesyn_fault_hit( void const * account );
 +
++/* The fee of the current transaction is wrong.  Unlike other writes, a fee
++   is also charged if the transaction fails, so this is logged as a hit on
++   the fee payer after the transaction ended. */
++
 +void
-+fd_statesyn_fault_txn_end( int          error,
-+                           void const * keys,
++fd_statesyn_fault_fee( void );
++
++/* keys[0] is the fee payer. */
++
++void
++fd_statesyn_fault_txn_end( int           error,
++                           void const *  keys,
 +                           uchar const * is_writable,
-+                           ulong        key_cnt );
++                           ulong         key_cnt );
 +
 +FD_PROTOTYPES_END
 +
@@ -863,6 +900,46 @@ index 65266d6..aacce1d 100644
  
      /* At this point we want to set the poh.  This is what will get
         updated in the blockhash queue. */
+diff --git a/src/flamenco/runtime/tests/fd_txn_harness.c b/src/flamenco/runtime/tests/fd_txn_harness.c
+index 087d833..2fc9812 100644
+--- a/src/flamenco/runtime/tests/fd_txn_harness.c
++++ b/src/flamenco/runtime/tests/fd_txn_harness.c
+@@ -3,6 +3,7 @@
+ #include "fd_txn_harness.h"
+ #include "fd_dump_pb.h"
+ #include "../fd_runtime.h"
++#include "../fd_statesyn_fault.h"
+ #include "../sysvar/fd_sysvar_epoch_schedule.h"
+ #include "../../alpenglow/fd_alpenglow.h"
+ #include "../../progcache/fd_progcache_admin.h"
+@@ -421,7 +422,27 @@ fd_solfuzz_pb_txn_run( fd_solfuzz_runner_t * runner,
+     runtime->log.log_collector = log;
+     txn_in->txn = txn;
+     txn_in->bundle.is_bundle = 0;
++    fd_statesyn_fault_stage( 1UL );
+     fd_solfuzz_txn_ctx_exec( runner, runtime, txn_in, &exec_res, txn_out, 0 );
++    if( txn_out->err.is_committable && !txn_out->err.txn_err ) {
++      for( ulong i=0UL; i<txn_out->accounts.cnt; i++ ) {
++        if( !txn_out->accounts.is_writable[ i ] || !txn_out->accounts.touched[ i ] ) continue;
++        fd_acc_t * account = txn_out->accounts.account[ i ];
++        if( !fd_statesyn_fault_commit( account, &txn_out->accounts.keys[ i ], i==FD_FEE_PAYER_TXN_IDX ) ) continue;
++        /* The write is dropped, so the result lists the account as before. */
++        account->lamports   = account->prior_lamports;
++        account->executable = account->prior_executable;
++        account->data_len   = account->prior_data_len;
++        fd_memcpy( account->owner, account->prior_owner, sizeof(account->owner) );
++        if( account->prior_data_len ) {
++          fd_accdb_acc_data_mut( account, 0UL );
++          fd_memcpy( account->data, account->prior_data, account->prior_data_len );
++        }
++      }
++    }
++    if( txn_out->err.is_committable ) {
++      fd_statesyn_fault_txn_end( txn_out->err.txn_err, txn_out->accounts.keys, txn_out->accounts.is_writable, txn_out->accounts.cnt );
++    }
+ 
+     /* Build result directly into the caller-owned output_buf */
+     fd_exec_test_txn_result_t * txn_result = NULL;
 diff --git a/src/flamenco/stakes/fd_stakes.c b/src/flamenco/stakes/fd_stakes.c
 index eed63aa..f826bee 100644
 --- a/src/flamenco/stakes/fd_stakes.c

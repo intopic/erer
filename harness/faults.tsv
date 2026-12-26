@@ -1,79 +1,79 @@
-# number	set	fault
-1	candidate	commit: vote account gets one lamport too many
-2	candidate	commit: fee payer gets one lamport too many
-3	candidate	commit: last byte of the vote account's owner flipped
-4	candidate	commit: vote account's executable flag flipped
-5	candidate	commit: vote account data one byte shorter
-6	candidate	commit: write of the fee payer missing
-7	candidate	commit: write of the vote account missing
-8	candidate	commit: changed data written back unchanged
-9	candidate	commit: other account gets one lamport too many
-10	candidate	commit: write of another account missing
-11	candidate	commit: fee payer gets one byte of data
-12	candidate	commit: closed account keeps one lamport
-13	candidate	commit: last data byte of another account flipped
-14	candidate	rollback: fee of a failed transaction not charged
-15	candidate	rollback: fee of a failed transaction charged twice
-16	candidate	rollback: owner of the fee payer changed after a failed transaction
-17	candidate	rollback: writes of a failed transaction kept
-18	candidate	rollback: nonce not advanced after a failed transaction
-19	candidate	rollback: fee of a failed transaction one lamport too low
-20	candidate	fee: signatures checked by precompiles not charged
-21	candidate	fee: one signature too many charged
-22	candidate	fee: priority fee rounded down
-23	candidate	fee: priority fee not charged
-24	candidate	fee payout: leader gets one lamport too few
-25	candidate	fee payout: half of the priority fee burned
-26	candidate	fee payout: nothing burned
-27	candidate	fee payout: reward paid to an invalid collector
-28	candidate	fee payout: valid collector rejected
-29	candidate	feature gate: custom fee collector ignored
-30	candidate	rounding: commission on fees rounded up
-31	candidate	slot end: incinerator not emptied
-32	candidate	sysvar: clock leader schedule epoch one too high
-33	candidate	sysvar: clock epoch start time updated every slot
-34	candidate	sysvar: clock epoch taken from the parent slot
-35	candidate	sysvar: clock time one second too low
-36	candidate	sysvar: newest slot hash has a wrong byte
-37	candidate	sysvar: slot hashes not updated
-38	candidate	sysvar: slot hashes count one too low
-39	candidate	sysvar: last restart slot is the current slot
-40	candidate	sysvar: recent blockhashes fee is zero
-41	candidate	sysvar: oldest recent blockhash missing
-42	candidate	sysvar: recent blockhashes not updated
-43	candidate	sysvar: recent blockhashes data 40 bytes shorter
-44	candidate	sysvar: slot history next slot not advanced
-45	candidate	sysvar: skipped slots marked as present in slot history
-46	candidate	sysvar: slot history not updated
-47	candidate	rent: sysvar balance lowered to the rent minimum
-48	candidate	rent: top-up of a sysvar one lamport too low
-49	candidate	sysvar: recent blockhashes owned by the system program
-50	candidate	sysvar: clock marked as executable
-51	candidate	rent: top-up of stake history one lamport too low
-52	candidate	feature gate: activation slot one too high
-53	candidate	feature gate: some pending features not activated
-54	candidate	feature gate: new builtin account not created
-55	candidate	feature gate: new rent price one too high
-56	candidate	feature gate: new rent price ignored
-57	candidate	feature gate: rent burn percentage not updated
-58	candidate	epoch: stake history activating and deactivating swapped
-59	candidate	epoch: stake history effective stake one too high
-60	candidate	epoch: validator admission fee not taken
-61	candidate	rewards: vote reward one lamport too low
-62	candidate	rewards: vote reward missing
-63	candidate	rewards: stake reward one lamport too high
-64	candidate	rewards: credits observed not advanced
-65	candidate	rewards: delegated stake not increased
-66	candidate	rewards: some stake accounts skipped
-67	candidate	rounding: odd lamport of the commission split goes to the staker
-68	candidate	rewards: distributed rewards not counted
-69	candidate	rewards: reward period stays active
-70	candidate	rewards: parent blockhash of the reward period is zero
-71	candidate	rewards: reward distribution starts one block late
-72	candidate	vote program: commission stored as percent, not basis points
-73	candidate	vote program: new withdrawer ignored
-74	candidate	vote program: new voter starts one epoch late
-75	candidate	vote program: new validator identity ignored
-76	candidate	vote program: withdrawal one lamport too low
-77	candidate	vote program: new account has no block revenue commission
-78	candidate	nonce: stored fee one lamport too high
+# number	set	fixtures	fault
+1	candidate	-	commit: vote account gets one lamport too many
+2	candidate	-	commit: fee payer gets one lamport too many
+3	candidate	-	commit: last byte of the vote account's owner flipped
+4	candidate	-	commit: vote account's executable flag flipped
+5	candidate	-	commit: vote account data one byte shorter
+6	candidate	-	commit: write of the fee payer missing
+7	candidate	-	commit: write of the vote account missing
+8	candidate	-	commit: changed data written back unchanged
+9	candidate	-	commit: other account gets one lamport too many
+10	candidate	-	commit: write of another account missing
+11	candidate	-	commit: fee payer gets one byte of data
+12	candidate	-	commit: closed account keeps one lamport
+13	candidate	-	commit: last data byte of another account flipped
+14	candidate	-	rollback: fee of a failed transaction not charged
+15	candidate	-	rollback: fee of a failed transaction charged twice
+16	candidate	-	rollback: owner of the fee payer changed after a failed transaction
+17	candidate	-	rollback: writes of a failed transaction kept
+18	candidate	-	rollback: nonce not advanced after a failed transaction
+19	candidate	-	rollback: fee of a failed transaction one lamport too low
+20	candidate	-	fee: signatures checked by precompiles not charged
+21	candidate	-	fee: one signature too many charged
+22	candidate	-	fee: priority fee rounded down
+23	candidate	-	fee: priority fee not charged
+24	candidate	-	fee payout: leader gets one lamport too few
+25	candidate	-	fee payout: half of the priority fee burned
+26	candidate	-	fee payout: nothing burned
+27	candidate	-	fee payout: reward paid to an invalid collector
+28	candidate	-	fee payout: valid collector rejected
+29	candidate	-	feature gate: custom fee collector ignored
+30	candidate	-	rounding: commission on fees rounded up
+31	candidate	-	slot end: incinerator not emptied
+32	candidate	-	sysvar: clock leader schedule epoch one too high
+33	candidate	-	sysvar: clock epoch start time updated every slot
+34	candidate	-	sysvar: clock epoch taken from the parent slot
+35	candidate	-	sysvar: clock time one second too low
+36	candidate	-	sysvar: newest slot hash has a wrong byte
+37	candidate	-	sysvar: slot hashes not updated
+38	candidate	-	sysvar: slot hashes count one too low
+39	candidate	-	sysvar: last restart slot is the current slot
+40	candidate	-	sysvar: recent blockhashes fee is zero
+41	candidate	-	sysvar: oldest recent blockhash missing
+42	candidate	-	sysvar: recent blockhashes not updated
+43	candidate	-	sysvar: recent blockhashes data 40 bytes shorter
+44	candidate	-	sysvar: slot history next slot not advanced
+45	candidate	-	sysvar: skipped slots marked as present in slot history
+46	candidate	-	sysvar: slot history not updated
+47	candidate	-	rent: sysvar balance lowered to the rent minimum
+48	candidate	-	rent: top-up of a sysvar one lamport too low
+49	candidate	-	sysvar: recent blockhashes owned by the system program
+50	candidate	-	sysvar: clock marked as executable
+51	candidate	-	rent: top-up of stake history one lamport too low
+52	candidate	-	feature gate: activation slot one too high
+53	candidate	-	feature gate: some pending features not activated
+54	candidate	-	feature gate: new builtin account not created
+55	candidate	-	feature gate: new rent price one too high
+56	candidate	-	feature gate: new rent price ignored
+57	candidate	-	feature gate: rent burn percentage not updated
+58	candidate	-	epoch: stake history activating and deactivating swapped
+59	candidate	-	epoch: stake history effective stake one too high
+60	candidate	-	epoch: validator admission fee not taken
+61	candidate	-	rewards: vote reward one lamport too low
+62	candidate	-	rewards: vote reward missing
+63	candidate	-	rewards: stake reward one lamport too high
+64	candidate	-	rewards: credits observed not advanced
+65	candidate	-	rewards: delegated stake not increased
+66	candidate	-	rewards: some stake accounts skipped
+67	candidate	-	rounding: odd lamport of the commission split goes to the staker
+68	candidate	-	rewards: distributed rewards not counted
+69	candidate	-	rewards: reward period stays active
+70	candidate	-	rewards: parent blockhash of the reward period is zero
+71	candidate	-	rewards: reward distribution starts one block late
+72	candidate	-	vote program: commission stored as percent, not basis points
+73	candidate	-	vote program: new withdrawer ignored
+74	candidate	-	vote program: new voter starts one epoch late
+75	candidate	-	vote program: new validator identity ignored
+76	candidate	-	vote program: withdrawal one lamport too low
+77	candidate	-	vote program: new account has no block revenue commission
+78	candidate	-	nonce: stored fee one lamport too high

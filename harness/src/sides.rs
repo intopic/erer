@@ -5,16 +5,15 @@ use {
     crate::Failure,
     base64::{Engine, prelude::BASE64_STANDARD},
     prost::Message,
-    protosol::protos::{AcctState, BlockContext, acct_state::DataRepr},
+    protosol::protos::{AcctState, BlockContext, TxnResult, acct_state::DataRepr},
     statesyn::{
         bhd,
-        compare::{Options, TxnIndexing, compare},
         lthash::LtHash,
         model::{Account, Capture, Key, Slot, State, Write},
-        report::Report,
         solcap,
     },
     std::collections::{BTreeMap, HashMap},
+    xxhash_rust::xxh64::xxh64,
 };
 
 /// One fixture as statesyn sees it.
@@ -43,6 +42,29 @@ fn account(state: &AcctState) -> Result<Account, Failure> {
             None => Vec::new(),
         },
     })
+}
+
+/// The accounts that a transaction leaves changed.
+pub fn written(result: TxnResult) -> Vec<AcctState> {
+    match (result.executed, result.txn_error) {
+        (false, _) => Vec::new(),
+        (true, 0) => result.modified_accounts,
+        (true, _) => result.rollback_accounts,
+    }
+}
+
+/// The state with a hash in place of the data, as transaction effects have it.
+pub fn hashed_state(state: &AcctState) -> Result<(Key, State), Failure> {
+    let hash = match &state.data_repr {
+        Some(DataRepr::Data(data)) if !data.is_empty() => xxh64(data, 0),
+        Some(DataRepr::DataHash(hash)) => *hash,
+        _ => 0,
+    };
+    let account = Account {
+        data: hash.to_le_bytes().to_vec(),
+        ..account(state)?
+    };
+    Ok((key(&state.address)?, account.into_state()))
 }
 
 fn one_slot(number: u64, accounts: &[AcctState]) -> Result<Capture, Failure> {
@@ -113,31 +135,15 @@ impl Sides {
         })
     }
 
-    /// The first difference, with the state before the block known.
-    pub fn first_divergence(&self) -> Result<Report, Failure> {
-        let options = Options {
-            base: self.base.as_ref(),
-            first_only: true,
-            txn_indexing: TxnIndexing::Shifted,
-            ..Options::default()
-        };
-        let [a, b] = &self.captures;
-        Ok(compare(a, b, &options)?)
-    }
-
     /// The state before the block, as writes at slot start.
-    pub fn before(&self) -> Slot {
+    pub fn before(&self) -> Vec<Write> {
         let base = self.base.iter().flat_map(|c| c.slots.values());
-        Slot {
-            writes: base
-                .flat_map(|s| &s.writes)
-                .map(|w| Write {
-                    txn_index: Some(0),
-                    ..w.clone()
-                })
-                .collect(),
-            ..Slot::default()
-        }
+        base.flat_map(|s| &s.writes)
+            .map(|w| Write {
+                txn_index: Some(0),
+                ..w.clone()
+            })
+            .collect()
     }
 
     /// Parent hash, minus old states, plus new states, against the recorded one.

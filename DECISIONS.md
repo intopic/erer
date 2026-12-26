@@ -72,3 +72,23 @@ them from `pins.env`.
 
 `solfuzz-agave` was archived in November 2026. Agave now has the harness in its
 own tree (`conformance/`, `svm/src/conformance/`). `solfuzz` is not public.
+
+## D4. How the planted faults are chosen and measured
+
+Written before statesyn was run on any fault.
+
+- `patches/firedancer-faults.patch` plants 78 candidate faults in a copy of
+  Firedancer. `gate3.sh reach` counts how many public fixtures each one
+  changes. It does not run statesyn on them.
+- `scripts/freeze_faults.py` then chooses 50 by a fixed rule, spread over all
+  categories, and holds 15 of them out. Nobody picks a fault by hand.
+- The truth is what the faulted client logs about itself (account and stage),
+  and whether the fixture's expected output changed. Neither uses statesyn.
+- MEASURED in the first count: no transaction in the 569 public blocks
+  succeeds, so 25 faults in execution change no block. Those are measured on
+  the 7,594 public transaction fixtures. Ten fixtures that write different
+  accounts are put together as one slot, the wrong one at a random place. The
+  clients ran each of these transactions on its own, not the slot as a whole.
+- A fault counts as located only if statesyn names the right slot, calls the
+  right transaction (or slot start or end) exact, and names every account that
+  the fault wrote wrongly.

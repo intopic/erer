@@ -16,12 +16,13 @@ const USAGE: &str = "\
 Usage:
   statesyn-harness run <agave|firedancer> <library.so> <set> <fixtures> <out> [<shard>/<shards>]
   statesyn-harness check <set> <fixtures> <agave out> <firedancer out> <details file>
-  statesyn-harness reach <library.so with faults> <fault list> <block fixtures> <agave out> <work>
+  statesyn-harness reach <library.so with faults> <fault list> <fixtures> <agave outs> <work>
                          <part>/<parts>
-  statesyn-harness measure <library.so with faults> <fault list> <block fixtures> <agave out> <work>
+  statesyn-harness measure <library.so with faults> <fault list> <fixtures> <agave outs> <work>
                            <open|holdout|all> <statesyn> <solcap-tools>
 
-Sets: block, txn, instr";
+Sets: block, txn, instr. For reach and measure, <fixtures> and <agave outs> are
+the directories that hold the sets block and txn.";
 
 pub type Failure = Box<dyn std::error::Error>;
 
