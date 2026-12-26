@@ -24,6 +24,9 @@ case $client in
 esac
 if [[ "${passed:-0}" != "$total" ]]; then
   echo "$client $set: did not pass. Details are only in the local log file."
+  # Without any fixture result this is a start-up failure of the runner, which
+  # says nothing about a fixture, so it is safe to show.
+  grep -qE '\.fix|FAIL|OK' "$log" || tail -n 15 "$log"
   exit 1
 fi
 echo "$client $set: $passed/$total passed in $(($(date +%s) - start))s"

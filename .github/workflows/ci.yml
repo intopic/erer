@@ -31,6 +31,7 @@ jobs:
       - run: |
           rustup toolchain install nightly --profile minimal
           cargo install cargo-fuzz --version 0.13.2 --locked
-      - run: >
-          cargo +nightly fuzz run ${{ matrix.target }} fuzz/corpus/${{ matrix.target }} fuzz/seeds/${{ matrix.target }}
-          -- -max_total_time=300 -print_final_stats=1
+      - run: |
+          mkdir -p fuzz/corpus/${{ matrix.target }}
+          cargo +nightly fuzz run ${{ matrix.target }} fuzz/corpus/${{ matrix.target }} fuzz/seeds/${{ matrix.target }} \
+            -- -max_total_time=300 -print_final_stats=1

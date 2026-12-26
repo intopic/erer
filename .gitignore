@@ -3,3 +3,5 @@ target/
 /work/
 *.solcap
 __pycache__/
+/fuzz/corpus/
+/fuzz/artifacts/
