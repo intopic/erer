@@ -67,8 +67,7 @@ timeout 300 "$fd/blockstore2shredcap" --rocksdb "$ledger/rocksdb" --out "$dir/sh
   > "$logs/shredcap.log" 2>&1 || { tail -n 20 "$logs/shredcap.log"; exit 1; }
 
 # replay <name> [VARIABLE=value]...: Firedancer replays the chain from genesis.
-# Its log says where hashes differ, so it is shown only if it has nothing of the
-# kind.
+# Its log says where hashes differ, so it is shown only if the replay never began.
 replay() {
   local name=$1 run="$dir/firedancer-$1" ok=0
   shift
@@ -124,11 +123,10 @@ TOML
   sudo chown -R "$(id -u):$(id -g)" "$dir"
   if ((ok)); then
     echo "Firedancer stopped with exit code $ok."
-    if grep -qiE "mismatch|dead|hard fork|invalid|footer|executed" "$run/log" "$run/stderr"; then
-      echo "Details are only in the local log files."
+    if grep -q "replaying from slot" "$run/log"; then
+      echo "The replay had begun. Details are only in the local log files."
     else
-      # No sign of a difference: show why it stopped.
-      grep -hviE "bank hash|^INFO" "$run/log" "$run/stderr" | tail -n 40
+      grep -hv "^INFO" "$run/log" "$run/stderr" | tail -n 40
     fi
     return 1
   fi
