@@ -31,7 +31,8 @@ compares states, not lists:
 4. If both sides give the same accounts lattice hash checksum, the account
    states are equal. Accounts that still look different then point to an
    incomplete capture, so they become warnings, not differences.
-   `--no-hash-shortcut` turns this rule off. GATE 2 must pass both ways, or the
+   `--strict` turns this rule off, and also reports accounts that differ after
+   a transaction but not after the slot. GATE 2 must pass both ways, or the
    rule could hide errors in statesyn itself.
 
 Slots present on one side only are reported as such, not skipped.
@@ -39,13 +40,14 @@ Slots present on one side only are reported as such, not skipped.
 ## First transaction
 
 Inside the first differing slot, apply writes in transaction order on both
-sides. The first index after which any account differs is the answer. If only
-one side has indices, statesyn gives the last transaction that wrote the
-account and marks it as a candidate.
+sides. The first index after which any account differs is the answer, marked
+"exact". If only one side has indices, statesyn lists every transaction that
+wrote a differing account, marked "candidates". A write that is missing on the
+side with indices is then not in the list.
 
 Firedancer's replay gives index 0 both to slot-start writes and to the first
 transaction. The patched harnesses use 0 for slot start, i+1 for transaction i
-and N+1 for the end of the slot. `--txn-index native|shifted` selects which.
+and 2^64-1 for the end of the slot. `--txn-index native|shifted` selects which.
 
 ## Output
 

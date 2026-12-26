@@ -1,0 +1,17 @@
+[package]
+name = "statesyn"
+version = "0.1.0"
+edition = "2024"
+description = "Finds the first slot, transaction and account where two Solana clients' state differs"
+repository = "https://github.com/intopic/erer"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+blake3 = "1"
+bs58 = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.test]
+opt-level = 2

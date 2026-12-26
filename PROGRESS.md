@@ -1,6 +1,7 @@
 # Progress
 
-**Phase:** 0. GATE 0 runs in the Actions workflow `gate0`; no passing run yet.
+**Phase:** 1. GATE 0 runs in the Actions workflow `gate0`; no passing run yet.
+GATE 1 passes on the development machine; its CI workflow is `ci`.
 
 ## Done
 
@@ -9,14 +10,24 @@
   solcap-tools, solfuzz-agave (archived), SIMD-0215.
 - Existing tools found and probed (D1). Account hash fields found (D2).
   Pins (D3). Scope narrowed by the maintainer (D1). DESIGN.md written.
+- Library and CLI. GATE 1, MEASURED locally (`results/phase1/gate1-local.txt`):
+  10,000 of 10,000 random planted differences located exactly (slot, accounts,
+  first transaction) against an independent brute-force check; 10,000 pairs
+  with equal state and different listings give no difference, with and without
+  `--strict`; 200,000 mutated files give no panic; 8,000 accounts take 39 ms
+  (solcap, 16 MB per side) or 87 ms (JSON against solcap), files in memory.
+- LtHash code matches the known answers that both clients test against.
 
 ## Not done
 
-- statesyn code does not exist.
+- The LtHash code has not been checked against checksums from real blocks. That
+  needs the captures of Phase 2.
+- Coverage-guided fuzzing runs only in CI.
 
 ## Next step
 
-Get GATE 0 to pass, then Phase 1 as described in CLAUDE.md.
+Get GATE 0 and the `ci` workflow to pass, then Phase 2 as described in
+CLAUDE.md.
 
 ## Commands
 
@@ -24,6 +35,10 @@ GATE 0 on Ubuntu or WSL 2 (needs git, build-essential, rustup, libudev-dev,
 libclang-dev, pkg-config, protobuf-compiler):
 
     scripts/gate0.sh
+
+GATE 1 on any system with Rust:
+
+    scripts/gate1.sh
 
 Probe of existing tools (needs Python 3 and Rust):
 
@@ -46,5 +61,4 @@ The probe deletes and recreates its output directory (the second argument).
 
 ## Open problems
 
-- Disk may be tight for an Agave release build on a 14 GB runner. ESTIMATED,
-  not tried.
+None known.

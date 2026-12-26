@@ -1,0 +1,28 @@
+[package]
+name = "statesyn-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+statesyn = { path = ".." }
+
+[[bin]]
+name = "solcap"
+path = "fuzz_targets/solcap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bhd"
+path = "fuzz_targets/bhd.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

@@ -1,11 +1,20 @@
 # statesyn
 
-A diagnostic tool, in early design. Goal: when two Solana validator clients
-(Agave and Firedancer) execute the same blocks, show the first slot where their
-state differs, and which accounts and fields differ.
+A diagnostic tool. When two Solana validator clients (Agave and Firedancer)
+execute the same blocks, it shows the first slot where their account state
+differs, the first transaction, and which accounts and fields differ.
 
-Status: Phase 0 (research). There is no usable code yet. See
-[PROGRESS.md](PROGRESS.md) and [DECISIONS.md](DECISIONS.md).
+    cargo run --release -- first-divergence agave.json firedancer.solcap
+    cargo run --release -- diff a.solcap b.solcap --json
+
+It reads Agave bank hash details (`agave-ledger-tool verify --record-slots
+--record-slots-config accounts`) and Firedancer solcap files. It compares
+states, not lists of writes, so an account that one client writes back
+unchanged is not reported. Exit code: 0 no difference, 1 difference, 2 error.
+
+Status: the library and command line work on synthetic captures. Capturing from
+both clients is in progress. See [PROGRESS.md](PROGRESS.md) and
+[DESIGN.md](DESIGN.md).
 
 ## License
 
