@@ -656,7 +656,8 @@ struct Sequence {
     /// With Agave's own JSON format on one side.
     native: Verdict,
     bank_hash_slot: bool,
-    solcap_tools: Verdict,
+    /// Read as is, and with the bank hash first.
+    solcap_tools: [Verdict; 2],
     solcap_tools_ms: u128,
     solcap_tools_note: String,
 }
@@ -897,7 +898,7 @@ fn quiet(
         let run = |a: &Path| run_statesyn(statesyn, a, &files.b);
         let codes = [run(&files.a)?.0, run(&files.a_json)?.0];
         alarms[0] += usize::from(codes != [Some(0), Some(0)]);
-        alarms[1] += usize::from(run_solcap_tools(solcap_tools, &files)?.0.is_some());
+        alarms[1] += usize::from(run_solcap_tools(solcap_tools, &files)?.0[0].is_some());
     }
     println!(
         "{QUIET} sequences of {SEQUENCE} slots without a fault, set {}: difference reported by \
@@ -921,8 +922,9 @@ fn run_statesyn(program: &str, a: &Path, b: &Path) -> Result<Ran, Failure> {
     Ok((output.status.code(), output.stdout, time))
 }
 
-/// What solcap-tools says about the first slot it calls a mismatch.
-fn run_solcap_tools(program: &str, files: &Files) -> Result<(Option<String>, u128), Failure> {
+/// What solcap-tools says about the first slot it calls a mismatch, and about
+/// the first one with different bank hashes.
+fn run_solcap_tools(program: &str, files: &Files) -> Result<([Option<String>; 2], u128), Failure> {
     let start = Instant::now();
     let output = Command::new(program)
         .args(["diff", "-v", "5"])
@@ -931,9 +933,13 @@ fn run_solcap_tools(program: &str, files: &Files) -> Result<(Option<String>, u12
     let time = start.elapsed().as_millis();
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     // "Slot 1003 - MISMATCH", with a colour code before the last word.
-    let mut sections = text.split("\nSlot ").skip(1);
-    let first = sections.find(|s| s.lines().next().is_some_and(|l| l.contains("MISMATCH")));
-    Ok((first.map(str::to_owned), time))
+    let sections = || text.split("\nSlot ").skip(1).map(str::to_owned);
+    let mismatch = |s: &String| s.lines().next().is_some_and(|l| l.contains("MISMATCH"));
+    let bank_hash = |s: &String| mismatch(s) && s.contains("  Bank Hash:");
+    Ok((
+        [sections().find(mismatch), sections().find(bank_hash)],
+        time,
+    ))
 }
 
 fn ask_statesyn(
@@ -982,51 +988,55 @@ fn ask_statesyn(
     ))
 }
 
+/// Reads solcap-tools' answer twice: the first slot it calls a mismatch, and
+/// the first one where it shows different bank hashes.
 fn ask_solcap_tools(
     program: &str,
     files: &Files,
     truth: &Truth,
-) -> Result<(Verdict, u128, String), Failure> {
-    let (first, time) = run_solcap_tools(program, files)?;
-    let Some(first) = first else {
-        return Ok((Verdict::default(), time, "no difference reported".into()));
-    };
-    let found = first.split(' ').next().and_then(|n| n.parse::<u64>().ok());
-    let slot = found == Some(files.slot);
-    let note = format!(
-        "names {} slot, {}, bank hash {}",
-        if found < Some(files.slot) {
-            "an earlier"
+) -> Result<([Verdict; 2], u128, String), Failure> {
+    let (answers, time) = run_solcap_tools(program, files)?;
+    let slot = |answer: &str| answer.split(' ').next().and_then(|n| n.parse::<u64>().ok());
+    let verdicts = answers.each_ref().map(|answer| {
+        let Some(answer) = answer else {
+            return Verdict::default();
+        };
+        let named = |key: &Key| answer.contains(&address(key));
+        let account = if truth.outcome {
+            truth.accounts.iter().any(named)
         } else {
-            "a later"
-        },
-        if first.contains("Accounts only in Source") {
-            "accounts listed on one side only"
-        } else {
-            "accounts listed on both sides"
-        },
-        if first.contains("Bank Hash:") {
-            "different"
-        } else {
-            "equal"
-        },
-    );
-    let named = |key: &Key| first.contains(&address(key));
-    let account = if truth.outcome {
-        truth.accounts.iter().any(named)
-    } else {
-        truth.accounts.iter().all(named)
-    };
-    Ok((
+            truth.accounts.iter().all(named)
+        };
+        let slot = slot(answer) == Some(files.slot);
         Verdict {
             slot,
-            transaction: false, // it does not name one
             account: slot && account,
-            only_these: false,
-        },
-        time,
-        note,
-    ))
+            ..Verdict::default() // it does not name a transaction
+        }
+    });
+    let note = answers[0]
+        .as_ref()
+        .map_or("no difference reported".into(), |first| {
+            format!(
+                "names {} slot, {}, bank hash {}",
+                if slot(first) < Some(files.slot) {
+                    "an earlier"
+                } else {
+                    "a later"
+                },
+                if first.contains("Accounts only in Source") {
+                    "accounts listed on one side only"
+                } else {
+                    "accounts listed on both sides"
+                },
+                if first.contains("  Bank Hash:") {
+                    "different"
+                } else {
+                    "equal"
+                },
+            )
+        });
+    Ok((verdicts, time, note))
 }
 
 fn print(set: &str, list: &[Fault], rows: &[Row]) {
@@ -1062,13 +1072,26 @@ fn print(set: &str, list: &[Fault], rows: &[Row]) {
             if !s.statesyn.located() {
                 println!("\tsequence, statesyn: {}", s.note);
             }
-            if !s.solcap_tools.slot {
+            if !s.solcap_tools[0].slot {
                 println!("\tsequence, solcap-tools: {}", s.solcap_tools_note);
             }
         }
     }
 
-    let sum = |get: fn(&Row) -> usize| rows.iter().map(get).sum::<usize>();
+    let sets: &[&str] = if set == "all" {
+        &["open", "holdout", "all"]
+    } else {
+        &[set]
+    };
+    for name in sets {
+        let own = list.iter().zip(rows);
+        let own = own.filter(|(fault, _)| *name == "all" || fault.set == *name);
+        summary(name, &own.map(|(_, row)| row).collect::<Vec<_>>());
+    }
+}
+
+fn summary(set: &str, rows: &[&Row]) {
+    let sum = |get: fn(&Row) -> usize| rows.iter().map(|r| get(r)).sum::<usize>();
     let sequences: Vec<&Sequence> = rows.iter().filter_map(|r| r.sequence.as_ref()).collect();
     let n = sequences.len();
     let count = |test: fn(&Sequence) -> bool| sequences.iter().filter(|s| test(s)).count();
@@ -1097,11 +1120,16 @@ fn print(set: &str, list: &[Fault], rows: &[Row]) {
     );
     println!(
         "solcap-tools\t{}\t{}\t{}\t{}\t{}",
-        count(|s| s.solcap_tools.slot),
-        count(|s| s.solcap_tools.account),
-        count(|s| s.solcap_tools.transaction),
-        count(|s| s.solcap_tools.located()),
+        count(|s| s.solcap_tools[0].slot),
+        count(|s| s.solcap_tools[0].account),
+        count(|s| s.solcap_tools[0].transaction),
+        count(|s| s.solcap_tools[0].located()),
         median(|s| s.solcap_tools_ms)
+    );
+    println!(
+        "solcap-tools, bank hash read first\t{}\t{}\t0\t0\t-",
+        count(|s| s.solcap_tools[1].slot),
+        count(|s| s.solcap_tools[1].account)
     );
     println!(
         "bank hash only\t{}\t0\t0\t0\t-",
