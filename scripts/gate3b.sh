@@ -87,7 +87,7 @@ telemetry = false
     level_stderr = "ERR"
 [layout]
     mode = "efficient"
-    affinity = "f8"
+    affinity = "f9"
     execrp_tile_count = 1
 [hugetlbfs]
     max_page_size = "huge"
@@ -125,7 +125,7 @@ TOML
       echo "Details are only in the local log files."
     else
       # No sign of a difference: show why it stopped.
-      grep -hvi "bank hash" "$run/log" "$run/stderr" | tail -n 40
+      grep -hviE "bank hash|^INFO" "$run/log" "$run/stderr" | tail -n 40
     fi
     return 1
   fi
