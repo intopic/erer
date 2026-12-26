@@ -15,12 +15,12 @@ use {
     protosol::protos::BlockEffects,
     statesyn::{
         compare::{Options, TxnIndexing, compare},
-        model::{Capture, Key},
+        model::{Capture, Key, Write},
         report::{Certainty, Stage, address},
         solcap,
     },
     std::{
-        collections::{BTreeMap, BTreeSet, HashMap},
+        collections::{BTreeMap, BTreeSet, HashMap, HashSet},
         path::{Path, PathBuf},
         process::Command,
         sync::{
@@ -454,6 +454,21 @@ impl Choice {
     }
 }
 
+/// Only the last write of an account in each stage. solcap-tools keeps the
+/// first of several writes with the same transaction index, so without this it
+/// would report differences that come from how the sequence is put together.
+fn last_per_stage(writes: Vec<Write>) -> Vec<Write> {
+    let mut seen = HashSet::new();
+    let mut kept: Vec<Write> = Vec::new();
+    for write in writes.into_iter().rev() {
+        if seen.insert((write.txn_index, write.key)) {
+            kept.push(write);
+        }
+    }
+    kept.reverse();
+    kept
+}
+
 /// Many slots in one file per side, as a user has them. Blocks are
 /// independent fixtures, so every slot starts by writing its own earlier
 /// state on both sides. The fault first changes the state in a chosen slot.
@@ -500,6 +515,7 @@ fn judge_sequence(
             let (_, own) = capture.slots.iter().next().ok_or("an empty capture")?;
             slot.bank = own.bank.clone();
             slot.writes.extend(own.writes.iter().cloned());
+            slot.writes = last_per_stage(slot.writes);
             whole.slots.insert(number, slot);
         }
     }
