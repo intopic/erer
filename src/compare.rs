@@ -205,8 +205,16 @@ fn compare_slot(
             reasons.push(Reason::BetweenTransactions);
             Some(hit)
         }
-        _ if accounts.is_empty() => None,
-        _ => candidates(&accounts, &writes, options),
+        _ if !accounts.is_empty() => {
+            let differing = accounts.iter().map(|d| d.pubkey.clone()).collect();
+            candidates(differing, &writes, options)
+        }
+        // The hashes differ, and only these accounts can explain it.
+        _ if same_accounts_hash == Some(false) => {
+            let suspects = unverified.iter().map(|(key, _)| address(key)).collect();
+            candidates(suspects, &writes, options)
+        }
+        _ => None,
     };
     if reasons.is_empty() {
         if !unverified.is_empty() {
@@ -218,7 +226,7 @@ fn compare_slot(
         }
         return None;
     }
-    if same_accounts_hash == Some(false) && accounts.is_empty() {
+    if same_accounts_hash == Some(false) && accounts.is_empty() && unverified.is_empty() {
         warnings.push(format!(
             "slot {number}: the accounts hashes differ but no recorded account explains it; the \
              state differed earlier, or a capture is incomplete"
@@ -258,6 +266,7 @@ fn first_transaction(
     }
     let mut now: [HashMap<Key, State>; 2] = Default::default();
     let mut rest = [writes[0].as_slice(), writes[1].as_slice()];
+    let mut unchecked = BTreeSet::new();
     loop {
         let index = rest.iter().filter_map(|r| r.first()?.txn_index).min()?;
         let mut touched = BTreeSet::new();
@@ -275,32 +284,44 @@ fn first_transaction(
             Some(state) => Some(state.clone()),
             None => known[side].get(key),
         };
-        let accounts: Vec<String> = touched
-            .iter()
-            .filter(|key| matches!((state(0, key), state(1, key)), (Some(a), Some(b)) if a != b))
-            .map(address)
-            .collect();
+        let mut accounts = Vec::new();
+        let mut one_side_unknown = false;
+        for key in &touched {
+            match (state(0, key), state(1, key)) {
+                (Some(a), Some(b)) if a != b => accounts.push(address(key)),
+                (Some(_), Some(_)) => {}
+                _ => one_side_unknown = true,
+            }
+        }
         if !accounts.is_empty() {
+            let stage = |i| Stage::new(i, last_index(writes), options.txn_indexing);
             return Some(TransactionHit {
-                certainty: Certainty::Exact,
-                stages: vec![Stage::new(index, last_index(writes), options.txn_indexing)],
+                certainty: if unchecked.is_empty() {
+                    Certainty::Exact
+                } else {
+                    Certainty::AtLatest
+                },
+                stages: vec![stage(index)],
+                earlier_unchecked: unchecked.into_iter().map(stage).collect(),
                 accounts,
             });
+        }
+        if one_side_unknown {
+            unchecked.insert(index);
         }
     }
 }
 
-/// Without indices on both sides: every stage that wrote a differing account.
+/// Every stage that wrote one of these accounts.
 fn candidates(
-    accounts: &[AccountDiff],
+    accounts: BTreeSet<String>,
     writes: &[Vec<&Write>; 2],
     options: &Options,
 ) -> Option<TransactionHit> {
-    let differing: BTreeSet<&str> = accounts.iter().map(|d| d.pubkey.as_str()).collect();
     let indices: BTreeSet<u64> = writes
         .iter()
         .flatten()
-        .filter(|w| differing.contains(address(&w.key).as_str()))
+        .filter(|w| accounts.contains(&address(&w.key)))
         .filter_map(|w| w.txn_index)
         .collect();
     if indices.is_empty() {
@@ -313,6 +334,7 @@ fn candidates(
             .into_iter()
             .map(|i| Stage::new(i, last, options.txn_indexing))
             .collect(),
-        accounts: differing.into_iter().map(str::to_owned).collect(),
+        earlier_unchecked: Vec::new(),
+        accounts: accounts.into_iter().collect(),
     })
 }

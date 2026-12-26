@@ -1,0 +1,40 @@
+# scripts/gate1.sh, test part, rerun locally on 2026-12-26 after the certainty fix (at_latest)
+running 18 tests
+test bank_field_difference_without_account_difference ... ok
+test a_transaction_is_exact_only_if_all_earlier_writes_were_checked ... ok
+test deleted_account_with_leftover_data_is_not_a_difference ... ok
+test different_ranges_are_compared_where_they_overlap ... ok
+test both_formats_read_back_the_same_states ... ok
+test equal_hashes_turn_listing_gaps_into_a_warning ... ok
+test identical_captures ... ok
+test last_write_of_a_transaction_wins ... ok
+test every_field ... ok
+test lattice_hash_basics ... ok
+test missing_write_is_located ... ok
+test lattice_hash_known_answers ... ok
+test slot_missing_on_one_side_is_reported ... ok
+test report_is_valid_json_and_text ... ok
+test one_side_without_indices_gives_candidates ... ok
+test unchanged_rewrite_is_not_a_difference ... ok
+test unknown_earlier_state_is_never_a_located_difference ... ok
+test transaction_stages ... ok
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 1 test
+test formats_options_and_exit_codes ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+running 3 tests
+test strict_finds_differences_that_vanish_within_the_slot ... ok
+test equal_states_with_different_listings_give_no_difference ... ok
+located 10000 planted differences in 15156 attempts
+one side without indices: transaction exact in 35, true transaction among the candidates in 8172
+without a base: transaction exact in 4770, named in the rest, none wrongly called exact
+test planted_differences_are_located_exactly ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.10s
+running 6 tests
+test a_huge_account_length_is_an_error ... ok
+test a_slot_recorded_twice_is_an_error ... ok
+test bank_hash_details_without_accounts_is_an_error ... ok
+test every_solcap_truncation_inside_a_block_is_an_error ... ok
+test mutated_json_never_panics ... ok
+test mutated_solcap_never_panics ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.33s

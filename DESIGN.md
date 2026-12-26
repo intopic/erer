@@ -41,7 +41,9 @@ Slots present on one side only are reported as such, not skipped.
 
 Inside the first differing slot, apply writes in transaction order on both
 sides. The first index after which any account differs is the answer, marked
-"exact". If only one side has indices, statesyn lists every transaction that
+"exact". Without `--base`, an earlier write that only one side made cannot be
+checked: the answer is then marked "at_latest", and those earlier stages are
+listed in `earlier_unchecked`. If only one side has indices, statesyn lists every transaction that
 wrote a differing account, marked "candidates". A write that is missing on the
 side with indices is then not in the list.
 

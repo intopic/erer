@@ -63,6 +63,9 @@ pub struct HashDiff {
 pub struct TransactionHit {
     pub certainty: Certainty,
     pub stages: Vec<Stage>,
+    /// Earlier stages in which one side alone wrote an account whose state on
+    /// the other side is unknown. The first difference may be there.
+    pub earlier_unchecked: Vec<Stage>,
     /// Accounts that differ at that point.
     pub accounts: Vec<String>,
 }
@@ -70,9 +73,12 @@ pub struct TransactionHit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Certainty {
-    /// Both sides recorded transaction indices.
+    /// The first difference is after this stage.
     Exact,
-    /// Only one side did: these stages wrote the differing accounts.
+    /// There is a difference after this stage. An earlier one is possible,
+    /// see `earlier_unchecked`.
+    AtLatest,
+    /// These stages wrote the accounts that differ or may differ.
     Candidates,
 }
 
@@ -329,6 +335,7 @@ impl fmt::Display for Report {
                 let stages: Vec<_> = hit.stages.iter().map(Stage::to_string).collect();
                 match hit.certainty {
                     Certainty::Exact => write!(f, "  first difference after: ")?,
+                    Certainty::AtLatest => write!(f, "  first difference at the latest after: ")?,
                     Certainty::Candidates => write!(f, "  written in one of: ")?,
                 }
                 writeln!(
@@ -337,6 +344,15 @@ impl fmt::Display for Report {
                     stages.join(", "),
                     hit.accounts.len()
                 )?;
+                if !hit.earlier_unchecked.is_empty() {
+                    let earlier = hit.earlier_unchecked.iter().map(Stage::to_string);
+                    let earlier: Vec<_> = earlier.collect();
+                    writeln!(
+                        f,
+                        "  could not be checked, use --base: {}",
+                        earlier.join(", ")
+                    )?;
+                }
             }
             for account in &d.accounts {
                 writeln!(f, "  account {}", account.pubkey)?;

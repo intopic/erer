@@ -1,6 +1,6 @@
 # Progress
 
-**Phase:** 2. GATE 0 passed. GATE 1 passed. GATE 2 has not run yet.
+**Phase:** 3. GATE 0, 1 and 2 passed. GATE 3 has not run yet.
 
 ## Done
 
@@ -17,18 +17,29 @@
   with equal state and different listings give no difference, with and without
   `--strict`; 200,000 mutated files give no panic; 8,000 accounts take 39 ms
   (solcap, 16 MB per side) or 87 ms (JSON against solcap), files in memory.
+  Rerun after the `at_latest` fix (`gate1-local-2.txt`): same numbers, and
+  without `--base` no transaction is wrongly called exact.
+- Coverage-guided fuzzing, MEASURED in Actions (`results/phase1/fuzz-ci.txt`):
+  13.7 and 8.2 million runs, no crash. It runs only in CI.
 - LtHash code matches the known answers that both clients test against.
+- GATE 2, MEASURED in Actions (`results/phase2/gate2.txt`): 55,236 public
+  fixtures compared (569 blocks, 7,594 transactions, 47,073 instructions), one
+  block rejected by both clients, 0 false alarms with and without `--strict`.
+  For all 569 blocks the accounts hash recomputed from the capture equals the
+  one each client computed.
 
-## Not done
+## What GATE 2 does and does not show
 
-- The LtHash code has not been checked against checksums from real blocks. That
-  needs the captures of Phase 2.
-- Coverage-guided fuzzing runs only in CI.
+- The 569 blocks are the strong part: real captures, written during execution.
+- Transactions and instructions are weaker evidence. The clients' harnesses
+  return lists of changed accounts there, and statesyn compares those lists.
 
 ## Next step
 
-Get the `gate2` workflow to pass: both clients with the capture patches from
-`patches/`, run by `harness/`, compared by statesyn.
+Phase 3: `patches/firedancer-faults.patch` plants the faults and logs the truth.
+First count which faults the public blocks reach, without running statesyn on
+them. Then freeze the list of 50 with its 15 hold-out faults, and only then
+measure.
 
 ## Commands
 

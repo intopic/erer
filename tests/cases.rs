@@ -195,12 +195,33 @@ fn unknown_earlier_state_is_never_a_located_difference() {
     assert!(report.different);
     assert!(report.divergences[0].accounts.is_empty());
     assert_eq!(report.divergences[0].unverified.len(), 1);
+    let hit = report.divergences[0].transaction.as_ref().unwrap();
+    assert_eq!(hit.certainty, Certainty::Candidates);
     // No hashes: not a divergence, but not silent either.
     a.slots.get_mut(&5).unwrap().bank = Bank::default();
     b.slots.get_mut(&5).unwrap().bank = Bank::default();
     let report = run(&a, &b);
     assert!(!report.different);
     assert_eq!(report.warnings.len(), 1);
+}
+
+#[test]
+fn a_transaction_is_exact_only_if_all_earlier_writes_were_checked() {
+    // X is written by one side first; its state on the other side is unknown.
+    let y = |lamports| write(3, Y, some(lamports, b""));
+    let a = capture(&[(5, &[write(1, X, some(1, b"")), y(1)])]);
+    let b = capture(&[(5, &[y(2)])]);
+    let hit = run(&a, &b).divergences.remove(0).transaction.unwrap();
+    assert_eq!(hit.certainty, Certainty::AtLatest);
+    assert_eq!(hit.earlier_unchecked.len(), 1);
+    let base = capture(&[(0, &[write(0, X, some(1, b""))])]);
+    let options = Options {
+        base: Some(&base),
+        ..Options::default()
+    };
+    let report = compare(&a, &b, &options).unwrap();
+    let hit = report.divergences[0].transaction.as_ref().unwrap();
+    assert_eq!(hit.certainty, Certainty::Exact);
 }
 
 #[test]

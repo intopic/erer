@@ -130,6 +130,7 @@ fn planted_differences_are_located_exactly() {
     let mut rng = Rng(1);
     let (mut located, mut attempts) = (0, 0);
     let (mut exact_from_json, mut has_true_stage) = (0, 0);
+    let mut exact_without_base = 0;
     while located < TRIALS {
         attempts += 1;
         assert!(
@@ -184,6 +185,7 @@ fn planted_differences_are_located_exactly() {
         if let Some(hit) = &found.transaction {
             match hit.certainty {
                 Certainty::Exact => assert_eq!(hit.stages, [stage(expected.index)]),
+                Certainty::AtLatest => panic!("nothing is unknown with a base"),
                 Certainty::Candidates => assert!(!hit.stages.is_empty()),
             }
             exact_from_json += usize::from(hit.certainty == Certainty::Exact);
@@ -206,11 +208,24 @@ fn planted_differences_are_located_exactly() {
             expected_names.is_subset(&(&sure | &unsure)),
             "trial {located}"
         );
+        // A transaction called exact is the right one. Otherwise the right one
+        // is among those the report names.
+        let hit = found.transaction.as_ref().unwrap();
+        let named = [&hit.stages[..], &hit.earlier_unchecked[..]].concat();
+        assert!(named.contains(&stage(expected.index)), "trial {located}");
+        if hit.certainty == Certainty::Exact {
+            assert_eq!(hit.stages, [stage(expected.index)], "trial {located}");
+            exact_without_base += 1;
+        }
     }
     println!("located {located} planted differences in {attempts} attempts");
     println!(
         "one side without indices: transaction exact in {exact_from_json}, \
          true transaction among the candidates in {has_true_stage}"
+    );
+    println!(
+        "without a base: transaction exact in {exact_without_base}, named in the rest, \
+         none wrongly called exact"
     );
 }
 

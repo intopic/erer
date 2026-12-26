@@ -12,8 +12,9 @@ It reads Agave bank hash details (`agave-ledger-tool verify --record-slots
 states, not lists of writes, so an account that one client writes back
 unchanged is not reported. Exit code: 0 no difference, 1 difference, 2 error.
 
-Status: the library and command line work on synthetic captures. Capturing from
-both clients is in progress. See [PROGRESS.md](PROGRESS.md) and
+Status: the library and command line work. Both clients run the same public
+fixtures with small capture patches (`patches/`), and statesyn reports no
+difference on them. Measuring it on planted faults is in progress. See [PROGRESS.md](PROGRESS.md) and
 [DESIGN.md](DESIGN.md).
 
 ## License

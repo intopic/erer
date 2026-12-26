@@ -1,0 +1,5 @@
+# Coverage-guided fuzzing, cargo-fuzz 0.13.2, 300 seconds per target.
+# GitHub Actions run 51993244473, 2026-12-26, standard Linux runner.
+target   runs        coverage  corpus files  crashes
+bhd      13,741,301  2597      2558          0
+solcap    8,186,551   920       196          0
