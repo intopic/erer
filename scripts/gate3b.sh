@@ -82,6 +82,7 @@ telemetry = false
     path = "$run/log"
     level_stderr = "ERR"
 [layout]
+    mode = "efficient"
     affinity = "f8"
     execrp_tile_count = 1
 [hugetlbfs]
