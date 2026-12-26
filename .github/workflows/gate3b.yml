@@ -33,7 +33,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/out/chain-${{ matrix.client }}
-          key: chain-${{ matrix.client }}-${{ matrix.client == 'agave' && hashFiles('pins.env', 'scripts/build-chain.sh', 'chain/plugin/**', 'chain/Cargo.lock') || hashFiles('pins.env', 'scripts/build-chain.sh', 'patches/firedancer-chain.patch') }}
+          key: chain-${{ matrix.client }}-${{ matrix.client == 'agave' && hashFiles('pins.env', 'chain/pins.env', 'chain/rust-toolchain.toml', 'scripts/build-chain.sh', 'chain/plugin/**', 'chain/Cargo.lock') || hashFiles('pins.env', 'scripts/build-chain.sh', 'patches/firedancer-chain.patch') }}
       - if: steps.cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -q && sudo apt-get install -yq libudev-dev libclang-dev pkg-config protobuf-compiler
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/out/chain-agave
-          key: chain-agave-${{ hashFiles('pins.env', 'scripts/build-chain.sh', 'chain/plugin/**', 'chain/Cargo.lock') }}
+          key: chain-agave-${{ hashFiles('pins.env', 'chain/pins.env', 'chain/rust-toolchain.toml', 'scripts/build-chain.sh', 'chain/plugin/**', 'chain/Cargo.lock') }}
           fail-on-cache-miss: true
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

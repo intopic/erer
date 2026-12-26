@@ -68,7 +68,7 @@ timeout 300 "$fd/blockstore2shredcap" --rocksdb "$ledger/rocksdb" --out "$dir/sh
   > "$logs/shredcap.log" 2>&1 || { tail -n 20 "$logs/shredcap.log"; exit 1; }
 
 # replay <name> [VARIABLE=value]...: Firedancer replays the chain from genesis.
-# Its log says where hashes differ, so it is shown only if the replay never began.
+# Its log says where hashes differ, so nothing of it is ever printed.
 replay() {
   local name=$1 run="$dir/firedancer-$1" ok=0 binary="$fd/firedancer-dev"
   shift
@@ -128,18 +128,7 @@ TOML
   sudo env FD_BACKTEST_SHARED_HOST=1 "$@" timeout 300 "$binary" backtest \
     --config "$run/config.toml" --no-watch > "$run/stderr" 2>&1 || ok=$?
   sudo chown -R "$(id -u):$(id -g)" "$dir"
-  if ((ok)); then
-    echo "Firedancer stopped with exit code $ok."
-    if grep -q "replaying from slot" "$run/log"; then
-      echo "The replay had begun. Details are only in the local log files."
-      # Shown: errors of the input files and of starting the program. Those do
-      # not come from executing a block.
-      grep -h "^ERR" "$run/log" | grep -E "No bank hash available|no slots to replay|from backtest source| src/(util|app|disco)/|\[(un)?privileged_init\]" || true
-    else
-      grep -hv "^INFO" "$run/log" "$run/stderr" | tail -n 40
-    fi
-    return 1
-  fi
+  return $ok
 }
 
 # check <name>: only pass or fail.
@@ -150,15 +139,13 @@ check() {
 # The unpatched client compares every bank hash with Agave's and stops at the
 # first one that differs.
 step "The chain without a fault, Firedancer without any patch"
-stock=PASS
-replay stock || stock=FAIL
-echo $stock
+replay stock || { echo FAIL; exit 1; }
+echo PASS
 step "The chain without a fault"
-replay clean
+replay clean || { echo FAIL; exit 1; }
 check clean
-[[ $stock == PASS ]]
 step "The same, with the settings of the faulted runs and no fault"
-replay none STATESYN_FAULT=none
+replay none STATESYN_FAULT=none || { echo FAIL; exit 1; }
 check none
 
 step "Planted faults"

@@ -1,6 +1,7 @@
 # Progress
 
-**Phase:** 3B, in progress. GATE 0, 1, 2 and 3 passed. GATE 3B has not run yet.
+**Phase:** 3B, in progress. GATE 0, 1, 2 and 3 passed. GATE 3B has not
+passed.
 
 ## Done
 

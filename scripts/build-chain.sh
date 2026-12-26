@@ -2,17 +2,18 @@
 # build-chain.sh <agave|firedancer>: what Phase 3B needs from one client, into
 # work/out/chain-<client>. Agave is not changed.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$ROOT/chain/pins.env"
 client=$1
 out="$OUT/chain-$client"
 log="$WORK/logs/build-chain-$client.log"
 mkdir -p "$out"
 if [[ $client == agave ]]; then
-  checkout "$AGAVE_REPO" "$AGAVE_COMMIT" "$WORK/agave"
-  cd "$WORK/agave"
+  checkout "$AGAVE_REPO" "$CHAIN_AGAVE_COMMIT" "$WORK/chain-agave"
+  cd "$WORK/chain-agave"
   # The plugin is a Rust library that Agave loads: same compiler, or nothing.
   diff <(grep channel rust-toolchain.toml) <(grep channel "$ROOT/chain/rust-toolchain.toml")
   export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_INCREMENTAL=0
-  export CARGO_TARGET_DIR="$WORK/agave-target"
+  export CARGO_TARGET_DIR="$WORK/chain-agave-target"
   {
     ./cargo stable build --release --locked -j "$JOBS" --package agave-validator --bin solana-test-validator
     ./cargo stable build --release --locked -j "$JOBS" --manifest-path dev-bins/Cargo.toml --bin agave-ledger-tool

@@ -39,7 +39,7 @@ impl GeyserPlugin for Recorder {
         slot: u64,
         _bank_id: u64,
     ) -> Result<()> {
-        let ReplicaAccountInfoVersions::V0_0_5(account) = account else {
+        let ReplicaAccountInfoVersions::V0_0_3(account) = account else {
             return Err(failure("unknown account version"));
         };
         let mut record = Vec::with_capacity(account.data.len() + 160);
