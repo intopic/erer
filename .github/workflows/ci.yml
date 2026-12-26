@@ -37,6 +37,7 @@ jobs:
         with: { persist-credentials: false }
       - run: |
           cd chain
+          rustup component add rustfmt clippy
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --locked
