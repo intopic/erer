@@ -18,7 +18,7 @@ Usage:
   statesyn-chain plan <dir>
   statesyn-chain measure <dir> <statesyn> <solcap-tools>
 
-<dir> holds agave.solcap, base.solcap, slots.json and, for measure, plan.tsv
+<dir> holds agave.solcap, base.solcap, agave/slots.json and, for measure, plan.tsv
 and one <fault>.solcap and <fault>.log per planted fault.";
 
 pub type Failure = Box<dyn std::error::Error>;

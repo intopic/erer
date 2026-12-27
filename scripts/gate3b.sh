@@ -25,7 +25,7 @@ sudo prlimit --pid $$ --nofile=1048576:1048576
 
 # A new directory for every run, so nothing old has to be removed.
 dir="$WORK/chain-$(date +%Y%m%d-%H%M%S)" logs="$WORK/logs"
-mkdir -p "$dir"
+mkdir -p "$dir/agave"
 ledger="$dir/ledger"
 
 step "Agave produces the chain"
@@ -58,10 +58,10 @@ verify() { # <copy of the ledger> <arguments>
 echo "{\"libpath\": \"$ag/libstatesyn_geyser.so\"}" > "$dir/plugin.json"
 STATESYN_WRITES="$dir/writes" verify ledger-writes --geyser-plugin-config "$dir/plugin.json" &
 writes=$!
-verify ledger-slots --record-slots "$dir/slots.json" --record-slots-config accounts
+verify ledger-slots --record-slots "$dir/agave/slots.json" --record-slots-config accounts
 wait $writes
-"$tool" describe "$dir/slots.json" "$dir/blocks.json" $min_slots
-"$tool" capture "$dir/writes" "$dir/slots.json" "$dir/blocks.json" "$dir/agave.solcap" "$dir/base.solcap"
+"$tool" describe "$dir/agave/slots.json" "$dir/blocks.json" $min_slots
+"$tool" capture "$dir/writes" "$dir/agave/slots.json" "$dir/blocks.json" "$dir/agave.solcap" "$dir/base.solcap"
 
 step "The blocks are converted for Firedancer"
 timeout 300 "$fd/blockstore2shredcap" --rocksdb "$ledger/rocksdb" --out "$dir/shreds.pcapng.zst" --zstd \
@@ -131,6 +131,9 @@ TOML
   return $ok
 }
 
+# matched <name>: Firedancer found its bank hash equal to Agave's in every slot.
+matched() { (($(grep -c "Bank hash matches!" "$dir/firedancer-$1/log") >= min_slots)); }
+
 # check <name>: only pass or fail.
 check() {
   "$tool" clean "$dir" "$dir/$1.solcap" "$statesyn" "$OUT/solcap-tools" "$dir/$1-details.json" ||
@@ -139,13 +142,13 @@ check() {
 # The unpatched client compares every bank hash with Agave's and stops at the
 # first one that differs.
 step "The chain without a fault, Firedancer without any patch"
-replay stock || { echo FAIL; exit 1; }
+replay stock && matched stock || { echo FAIL; exit 1; }
 echo PASS
 step "The chain without a fault"
-replay clean || { echo FAIL; exit 1; }
+replay clean && matched clean || { echo FAIL; exit 1; }
 check clean
 step "The same, with the settings of the faulted runs and no fault"
-replay none STATESYN_FAULT=none || { echo FAIL; exit 1; }
+replay none STATESYN_FAULT=none && matched none || { echo FAIL; exit 1; }
 check none
 
 step "Planted faults"

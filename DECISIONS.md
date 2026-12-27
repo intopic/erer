@@ -114,9 +114,9 @@ chain also crosses epoch boundaries.
   was sent to a tile. After each transaction the written accounts are read back
   from Firedancer's own account database. The stock capture records what was
   hashed, so it cannot show an account that was stored wrongly.
-- Eleven runtime features are off (`chain/deactivated-features.txt`), because
-  this Firedancer does not implement them. With them on, a difference would be
-  expected and would say nothing.
+- Some runtime features are off (`chain/deactivated-features.txt`, see D6),
+  because this Firedancer does not implement them. With them on, a difference
+  would be expected and would say nothing.
 - The votes of this protocol version (Alpenglow) are certificates in the block,
   not transactions. "Vote" means instructions of the vote program.
 
@@ -142,3 +142,26 @@ when the fault fires. That log is the truth, not statesyn's answer.
 clients differ. A fault passes only if that is 10 or more slots after its start
 and statesyn names the start slot, the transaction (as exact) and that one
 account.
+
+## D6. The chain needs matching client versions
+
+Gates 0 to 3 use the Agave commit in `pins.env`, a later development version.
+The pinned Firedancer refers to Agave v4.5.0 in its source. For the chain of
+Phase 3B both clients must follow the same rules, so the chain is made and
+replayed with the latest 4.5 release, v4.5.2 (`chain/pins.env`). The Firedancer
+commit is the same everywhere.
+
+The list of features that are off was made again for v4.5.2. It has 15: 2 that
+this Firedancer does not know, 5 that it marks as not implemented, and 8 that it
+marks as reverted. Reverted ones are off even if it says that they are
+implemented, for example `enable_loader_v4`.
+
+MEASURED: with this version and this list the unpatched Firedancer replays the
+whole chain and finds its bank hash equal to Agave's in every slot. The version
+and the list changed together, so this does not show which of them is needed.
+
+The same holds for anyone who compares two clients with statesyn: a difference
+between versions that do not match says nothing about a fault.
+
+The order of the transactions in a block comes from `getBlock` of the local
+validator. `capture` checks their number against Agave's record of every slot.

@@ -9,8 +9,9 @@ use {
         load,
         model::{Capture, Key, State},
         report::Stage,
+        solcap,
     },
-    std::{fmt::Write as _, fs, path::Path, process::Command, time::Instant},
+    std::{collections::HashSet, fmt::Write as _, fs, path::Path, process::Command, time::Instant},
 };
 
 /// A fault must rest for this many slots before the bank hash can show it.
@@ -121,10 +122,25 @@ impl Files<'_> {
 
     /// The first slot that solcap-tools calls a mismatch, and the first one
     /// where it shows different bank hashes. Each with what it says there.
-    fn ask_solcap_tools(&self, firedancer: &str) -> Result<([Option<String>; 2], u128), Failure> {
+    ///
+    /// It reads Agave's JSON from a directory. Of several writes with the same
+    /// index it keeps the first, which is not the final state, so it gets a
+    /// copy of Firedancer's capture with only the last of them.
+    fn ask_solcap_tools(
+        &self,
+        mut firedancer: Capture,
+    ) -> Result<([Option<String>; 2], u128), Failure> {
+        for record in firedancer.slots.values_mut() {
+            let mut seen = HashSet::new();
+            record.writes.reverse();
+            record.writes.retain(|w| seen.insert((w.txn_index, w.key)));
+            record.writes.reverse();
+        }
+        let copy = self.path("for-solcap-tools.solcap");
+        fs::write(&copy, solcap::write(&firedancer)?)?;
         let start = Instant::now();
         let output = Command::new(self.solcap_tools)
-            .args(["diff", "-v", "5", &self.path("slots.json"), firedancer])
+            .args(["diff", "-v", "5", &self.path("agave"), &copy])
             .output()?;
         let ms = start.elapsed().as_millis();
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -190,7 +206,7 @@ pub fn clean(
         fs::write(details, serde_json::to_string_pretty(&details_text)?)?;
         return Ok(false);
     }
-    let alarm = files.ask_solcap_tools(firedancer)?.0[0].is_some();
+    let alarm = files.ask_solcap_tools(other)?.0[0].is_some();
     println!(
         "solcap-tools on the same files: {}",
         if alarm { "FAIL" } else { "PASS" }
@@ -232,11 +248,12 @@ pub fn measure(dir: &str, statesyn: &str, solcap_tools: &str) -> Result<bool, Fa
         }
         let account = address(label).to_string();
         let firedancer = files.path(&format!("{fault}.solcap"));
-        let visible = first_bank_difference(&agave, &load(Path::new(&firedancer))?);
+        let capture = load(Path::new(&firedancer))?;
+        let visible = first_bank_difference(&agave, &capture);
 
         let exact = files.ask("agave.solcap", &firedancer, &["--strict"])?;
         let plain = files.ask("agave.solcap", &firedancer, &[])?;
-        let json = files.ask("slots.json", &firedancer, &["--strict"])?;
+        let json = files.ask("agave/slots.json", &firedancer, &["--strict"])?;
         let right = Stage::new(stage, 0, TxnIndexing::Shifted);
         let judge = |report: &Value| {
             let first = &report["divergences"][0];
@@ -266,7 +283,7 @@ pub fn measure(dir: &str, statesyn: &str, solcap_tools: &str) -> Result<bool, Fa
             }
         };
         let found = judge(&exact.report);
-        let (answers, tool_ms) = files.ask_solcap_tools(&firedancer)?;
+        let (answers, tool_ms) = files.ask_solcap_tools(capture)?;
         let tool = answers.map(|answer| {
             let Some(answer) = answer else {
                 return "nothing".to_owned();
