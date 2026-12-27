@@ -1,7 +1,6 @@
 # Progress
 
-**Phase:** 3B, in progress. GATE 0, 1, 2 and 3 passed. GATE 3B has not
-passed.
+**Phase:** 3B, done. GATE 0, 1, 2, 3 and 3B passed.
 
 ## Done
 
@@ -51,6 +50,35 @@ passed.
     among the candidates in 48. How many candidates it lists was not measured.
   - Time to diagnosis, median: 23 ms, solcap-tools 283 ms.
 
+- GATE 3B, MEASURED in Actions (`results/phase3b/gate3b.txt`): a local chain of
+  150 consecutive slots and 3 epochs, 636 transactions, none failed. Each client
+  replays it from genesis, from its own previous state.
+  - No fault: zero differences, with and without `--strict`. The unpatched
+    Firedancer also finds its bank hash equal to Agave's in every slot, and so
+    does the patched one on the hashing path that the faulted runs use.
+  - 7 planted silent faults, each visible in the bank hash 15 slots later:
+    statesyn `--strict` names the slot, the transaction (exact) and the account
+    in 7 of 7. Without `--strict` it names the later slot in 7 of 7.
+  - With Agave's own JSON on one side: slot and account 7, exact transaction 0.
+  - solcap-tools: the first mismatch it prints has the right slot and account in
+    7 of 7. It names no transaction, and it prints a mismatch for the chain
+    without a fault too, so its first mismatch alone does not prove a fault.
+  - Time: statesyn about 85 ms, solcap-tools about 2.7 s, for 150 slots.
+
+## What GATE 3B does and does not show
+
+- It is one chain from one validator: no forks, no skipped slots, no failed
+  transactions. 613 of the 644 instructions are plain transfers, 31 are account
+  creation, token, stake and vote program instructions.
+- The votes of this protocol version are certificates in the block. The vote
+  program is tested with five instructions of a separate vote account.
+- The delay is 15 slots every time because the chain was built that way: after
+  a chosen write the account rests for 15 slots.
+- All seven faults are of one kind: the client stores something else than it
+  hashes. They are visible only because the patch reads the accounts back.
+- Why solcap-tools prints a mismatch without a fault was not examined here.
+  ASSUMED: the same reason as in GATE 3, accounts that only one client lists.
+
 ## What GATE 3 does and does not show
 
 - 13 of the 50 faults are measured on slots put together from public
@@ -70,9 +98,8 @@ passed.
 
 ## Next step
 
-Phase 3B, see CLAUDE.md: run a real chain of at least 100 local slots through
-both clients, each from its own previous state, and find delayed faults in it.
-For another project that uses statesyn, see HANDOFF.md.
+None in this repository. The maintainer decides what comes next. For another
+project that uses statesyn, see HANDOFF.md.
 
 ## Commands
 
@@ -93,6 +120,10 @@ large memory reservations):
 GATE 3 on Ubuntu or WSL 2 (same needs as GATE 2):
 
     scripts/gate3.sh all
+
+GATE 3B on Ubuntu or WSL 2 (same needs, and libzstd-dev):
+
+    scripts/gate3b.sh
 
 Probe of existing tools (needs Python 3 and Rust):
 
