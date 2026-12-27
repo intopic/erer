@@ -63,7 +63,12 @@
   - solcap-tools: the first mismatch it prints has the right slot and account in
     7 of 7. It names no transaction, and it prints a mismatch for the chain
     without a fault too, so its first mismatch alone does not prove a fault.
-  - Time: statesyn about 85 ms, solcap-tools about 2.7 s, for 150 slots.
+  - Time for 150 slots in two runs: statesyn about 85 and 48 ms, solcap-tools
+    about 2.7 and 1.5 s.
+- Clean rerun of all gates, MEASURED in Actions (`results/clean-rerun/`): all
+  build caches deleted, everything built again from one commit. GATE 0, 1, 2, 3
+  and 3B passed with the same results as before. The chain is made anew in each
+  run, so some of its transactions have another place in the block.
 
 ## What GATE 3B does and does not show
 

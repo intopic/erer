@@ -1,0 +1,61 @@
+# Clean rerun on 2026-12-27, commit d9c5483, all build caches deleted before. GATE 3B, https://github.com/intopic/erer/actions/runs/52029136181
+== Agave produces the chain (after 54 s)
+636 transactions succeeded, finalized up to slot 150
+== Agave replays it from genesis, up to slot 150 (after 89 s)
+chain: 150 slots, the longest run without a gap is 150, 3 epochs of 64 slots, 1 slots without a transaction
+transactions: 636, failed: 0
+  2	spl-associated-token-account create
+  1	spl-token burnChecked
+  1	spl-token closeAccount
+  1	spl-token initializeAccount3
+  2	spl-token initializeMint2
+  2	spl-token mintTo
+  2	spl-token transferChecked
+  1	stake authorize
+  1	stake deactivate
+  2	stake delegate
+  2	stake initialize
+  1	stake withdraw
+  8	system createAccount
+  613	system transfer
+  1	vote authorize
+  1	vote initialize
+  1	vote updateCommission
+  1	vote updateValidatorIdentity
+  1	vote withdraw
+capture: 2505 writes in 150 slots; Agave's own account lists and accounts hashes agree with it in every slot
+== The blocks are converted for Firedancer (after 90 s)
+== The chain without a fault, Firedancer without any patch (after 91 s)
+PASS
+== The chain without a fault (after 92 s)
+PASS
+solcap-tools on the same files: FAIL
+== The same, with the settings of the faulted runs and no fault (after 96 s)
+PASS
+solcap-tools on the same files: FAIL
+== Planted faults (after 101 s)
+extra_lamport: receiver written in slot 32, next written in slot 47
+token_amount: holder-a written in slot 8, next written in slot 23
+stake_amount: stake-1 written in slot 10, next written in slot 25
+vote_withdrawer: vote-1 written in slot 7, next written in slot 22
+created_owner: token-new written in slot 6, next written in slot 21
+close_lost: reopened written in slot 22, next written in slot 37
+write_lost: sender written in slot 8, next written in slot 23
+== One example: the wrong token amount (after 121 s)
+compared 8 slot(s), 1 to 150: DIFFERENT
+
+slot 8
+  first difference after: transaction 4 (1 account(s))
+  account DXZJRjHnqQRmwvXDN9suK4ZbU8ArCxpk3UNcy9v2zpfR
+    data: length a=165 b=165, first difference at byte 64, 1 byte(s) changed, a=40420f0000000000000000000000000000000000000000000000000000000000 b=41420f0000000000000000000000000000000000000000000000000000000000
+== All faults (after 121 s)
+fault	start slot	start transaction	bank hash differs from slot	slots later	statesyn --strict	ms	statesyn, bank hashes read first	statesyn --strict on Agave's JSON	solcap-tools	solcap-tools, bank hash first	ms
+extra_lamport	32	4	47	15	slot, transaction, account	47	slot 47	slot, account	slot, account	slot 47	1520
+token_amount	8	4	23	15	slot, transaction, account	47	slot 23	slot, account	slot, account	slot 23	1547
+stake_amount	10	4	25	15	slot, transaction, account	48	slot 25	slot, account	slot, account	slot 25	1551
+vote_withdrawer	7	3	22	15	slot, transaction, account	48	slot 22	slot, account	slot, account	slot 22	1552
+created_owner	6	3	21	15	slot, transaction, account	48	slot 21	slot, account	slot, account	slot 21	1610
+close_lost	22	2	37	15	slot, transaction, account	47	slot 37	slot, account	slot, account	slot 37	1542
+write_lost	8	5	23	15	slot, transaction, account	48	slot 23	slot, account	slot, account	slot 23	1550
+7 of 7 faults became visible 10 or more slots later and were located exactly by statesyn
+GATE 3B passed

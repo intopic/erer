@@ -34,8 +34,8 @@ still agree in slot 8. They differ from slot 23, when the account is used again.
         data: length a=165 b=165, first difference at byte 64, 1 byte(s) changed, a=40420f00... b=41420f00...
 
 The bytes at the end are shortened here. They are the token amounts, 1,000,000
-and 1,000,001. `--strict` compares the accounts in every slot, also where the bank hashes
-agree. Without it, statesyn says slot 23 here.
+and 1,000,001. `--strict` compares the accounts in every slot, also where the
+bank hashes agree. Without it, statesyn says slot 23 here.
 
 ## Measured
 

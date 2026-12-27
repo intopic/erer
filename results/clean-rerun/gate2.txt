@@ -1,0 +1,17 @@
+# Clean rerun on 2026-12-27, commit d9c5483, all build caches deleted before. GATE 2, https://github.com/intopic/erer/actions/runs/52029132351
+instr: 47073 fixtures
+agave instr: 47073 outputs in 6s
+firedancer instr: 47073 outputs in 10s
+instr: both clients give the expected output for all; 0 rejected by both, 47073 compared, 479950 account states
+instr: 0 false alarms, with and without --strict
+block: 570 fixtures
+agave block: 570 outputs in 1s
+firedancer block: 570 outputs in 1s
+block: both clients give the expected output for all; 1 rejected by both, 569 compared, 3542 account states
+block: accounts hash recomputed from the capture and equal to the client's: agave 569, firedancer 569
+block: 0 false alarms, with and without --strict
+txn: 7594 fixtures
+agave txn: 7594 outputs in 3s
+firedancer txn: 7594 outputs in 1s
+txn: both clients give the expected output for all; 0 rejected by both, 7594 compared, 6270 account states
+txn: 0 false alarms, with and without --strict

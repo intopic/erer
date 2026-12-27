@@ -70,7 +70,7 @@ them. A block fixture holds the state before one block and its transactions.
 | 1, library alone | `scripts/gate1.sh` | 1 min |
 | 2, no false alarms | `scripts/gate2.sh` | 12 min, of which 10 building |
 | 3, planted faults | `scripts/gate3.sh all` | 5 min, after GATE 2 |
-| 3B, a real chain | `scripts/gate3b.sh` | 25 min, of which 22 building |
+| 3B, a real chain | `scripts/gate3b.sh` | 28 min, of which 25 building |
 
 Times are MEASURED on a standard Actions runner with 4 cores, for the first
 run. Later runs reuse the builds in `work/`. Gates 0, 2, 3 and 3B need Ubuntu and
